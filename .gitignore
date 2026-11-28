@@ -1,0 +1,14 @@
+# Build artifacts
+/bin/
+/.nimcache/
+nimcache/
+*.exe
+
+# Editor and OS noise
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Local qualification scratch space
+.factory/evidence/**/*.tmp
