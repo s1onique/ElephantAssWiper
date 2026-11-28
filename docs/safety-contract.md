@@ -118,3 +118,44 @@ decline to act when the ordering cannot be established.
 Future qualification must establish the actual operator-side guarantees
 under competing failover, switchover and reconciliation operations. Until
 that qualification exists, no mutation is permitted.
+
+## The realistic limits of the POSIX cleanup
+
+The bounded process runner terminates the process GROUP that it created.
+That is the strongest guarantee POSIX offers to a parent that did not
+create the child itself, and it has honest limits that EAW documents rather
+than hides.
+
+| Situation                                        | What happens                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------- |
+| A descendant of the owned group                   | The group signal reaches it. It is terminated with the group.          |
+| A descendant that ESCAPED the group voluntarily   | It survives. The group signal never reaches it. The runner reports `descendantsSurvived`, and the invocation is never reported as a successful completion. |
+| A child that ignores SIGTERM                      | The group is signalled with SIGKILL after a bounded grace.              |
+| A child that cannot be reaped immediately          | The reaping is bounded. The failure is reported; the child is never waited for indefinitely. |
+| A process that is unkillable                       | It survives. The cleanup reports the failure.                           |
+| A `fcntl`, `poll`, `read` or `waitpid` failure     | The failure is handled explicitly. It is never silently ignored, and it never produces an empty successful reading. |
+
+The rule that follows from this table: **an invocation is complete only
+when the direct child was reaped AND both pipes reached end of file.** The
+exit of the direct child alone never implies the completion of the
+invocation, and a completed invocation never implies that every descendant
+is gone.
+
+## The no-shell contract
+
+The runner executes its child with `execv`, never with `execvp` and never
+through a shell. `execvp` invokes a shell when the executable has an
+unrecognised format (ENOEXEC), which would contradict the unconditional
+no-shell contract. Because `execv` does not search the PATH, the executable
+is resolved to an absolute path BEFORE the fork.
+
+The argument vector is allocated in C memory. A `cstring` is a raw pointer:
+it does not keep the Nim string alive, so a garbage collection between the
+construction of the vector and the `exec` could free the argument data.
+C-allocated memory cannot be collected.
+
+## The deadline is a bound on the whole invocation
+
+The deadline of the runner bounds the whole invocation, not only the wait
+for the direct child. The termination grace and the drain grace are
+bounded and are measured in MILLISECONDS.

@@ -27,7 +27,15 @@
         ]
       },
       "spec": {
-        "nodeName": "node-1"
+        "nodeName": "node-1",
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "postgres-1"
+            }
+          }
+        ]
       },
       "status": {
         "phase": "Running",
@@ -64,7 +72,15 @@
         ]
       },
       "spec": {
-        "nodeName": "node-1"
+        "nodeName": "node-1",
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "postgres-2"
+            }
+          }
+        ]
       },
       "status": {
         "phase": "Running",
@@ -101,7 +117,15 @@
         ]
       },
       "spec": {
-        "nodeName": "node-1"
+        "nodeName": "node-1",
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "postgres-1"
+            }
+          }
+        ]
       },
       "status": {
         "phase": "Running",
@@ -138,7 +162,15 @@
         ]
       },
       "spec": {
-        "nodeName": "node-1"
+        "nodeName": "node-1",
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "postgres-2"
+            }
+          }
+        ]
       },
       "status": {
         "phase": "Running",

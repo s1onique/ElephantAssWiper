@@ -8,7 +8,7 @@
 ## duplicated joining logic that previously lived in ``cli.nim`` and
 ## ``fixtures.nim`` now exists exactly once (F03).
 
-import std/json
+import std/[json, strutils]
 
 import ./identity
 import ./observation
@@ -55,8 +55,11 @@ proc ownsCluster*(node: JsonNode, cluster: ClusterObservation): bool =
   ## True when the resource is owned by the given Cluster.
   ##
   ## The controlling owner reference is the ownership authority: its UID,
-  ## kind and API group must match the observed Cluster. A matching label is
-  ## only a candidate selector (F03).
+  ## kind, API group and controller relationship must match the observed
+  ## Cluster. A matching label is only a candidate selector (F03, R08).
+  ##
+  ## An owner reference that names the right UID but the wrong kind, the
+  ## wrong API group, or that is not the controller, is NOT ownership.
   if node.kind != JObject or not node.hasKey("metadata"):
     return false
   if not node["metadata"].hasKey("ownerReferences"):
@@ -68,8 +71,17 @@ proc ownsCluster*(node: JsonNode, cluster: ClusterObservation): bool =
       continue
     if owner["uid"].getStr != cluster.identity.clusterUid:
       continue
+    # The owner reference must be the CONTROLLING one. A non-controlling
+    # reference to the same object is not ownership (R08).
+    if not owner.boolField("controller"):
+      continue
     let ownerKind = owner.strField("kind")
     if ownerKind.len > 0 and ownerKind != "Cluster":
+      continue
+    # The API group must be the CNPG group. An object of a different group
+    # that happens to carry the same UID is not owned by the Cluster (R08).
+    let ownerApi = owner.strField("apiVersion")
+    if ownerApi.len > 0 and not ownerApi.startsWith("postgresql.cnpg.io/"):
       continue
     return true
   false
@@ -105,16 +117,43 @@ proc filterScope*(nodes: seq[JsonNode],
 proc bootstrapJobActive*(node: JsonNode): bool =
   ## True when a traditional bootstrap Job is actually executing.
   ##
-  ## A completed Job is not an active bootstrap, and a failed Job is a
-  ## bootstrap failure (F05, C12).
+  ## A Job is TERMINAL when its ``Complete`` or ``Failed`` condition is
+  ## true. A Job that merely reports a nonzero failed-Pod count is
+  ## RETRYING: it is still active and must not be read as a terminal
+  ## failure (R09).
+  ##
+  ## The conditions are the authority. The counters are a fallback for a
+  ## Job that reports no conditions at all.
+  var sawCondition = false
+  if node.kind == JObject and node.hasKey("status") and
+     node["status"].kind == JObject and
+     node["status"].hasKey("conditions") and
+     node["status"]["conditions"].kind == JArray:
+    for condition in node["status"]["conditions"].items:
+      let conditionType = condition.strField("type")
+      let status = condition.strField("status")
+      if conditionType.len == 0 or status.len == 0:
+        continue
+      sawCondition = true
+      if conditionType == "Complete" and status == "True":
+        return false
+      if conditionType == "Failed" and status == "True":
+        return false
+    if sawCondition:
+      # The Job reports conditions and is neither Complete nor Failed: it
+      # is still running or still retrying.
+      return true
+  # A Job without any condition is judged by its counters.
+  let active = node.strField("status", "active")
+  if active.len > 0 and active != "0":
+    return true
   let succeeded = node.strField("status", "succeeded")
   if succeeded.len > 0 and succeeded != "0":
     return false
   let failed = node.strField("status", "failed")
   if failed.len > 0 and failed != "0":
-    return false
-  let active = node.strField("status", "active")
-  if active.len > 0 and active != "0":
+    # A nonzero failed count without a terminal condition is a retrying
+    # Job, not a failed one (R09).
     return true
   # A Job without any status has not been scheduled yet: it is pending, not
   # running. It is not evidence of an active bootstrap.
@@ -125,25 +164,155 @@ proc isBootstrapJob*(node: JsonNode): bool =
   let role = node.strField("metadata", "labels", "cnpg.io/jobRole")
   role in ["initdb", "join", "pg_basebackup", "recovery"]
 
-proc storageFor*(pvcNodes: seq[JsonNode], inst: InstanceObservation): seq[StorageIdentity] =
-  ## Associates the volume claims of one instance.
+proc podClaimReferences*(podNode: JsonNode): seq[string] =
+  ## The names of the PersistentVolumeClaims that a Pod actually mounts.
   ##
-  ## A PVC is associated through the ``cnpg.io/instanceName`` label and the
-  ## namespace of the instance, not through a coincidentally matching cluster
-  ## label (F03).
+  ## The volume-claim reference is the ONLY storage identity authority: a
+  ## label is a candidate selector, not an association. A PVC that carries a
+  ## matching instance label but is mounted by no Pod is not the storage of
+  ## that instance (R08).
+  if podNode.kind != JObject:
+    return @[]
+  if not podNode.hasKey("spec"):
+    return @[]
+  if not podNode["spec"].hasKey("volumes"):
+    return @[]
+  if podNode["spec"]["volumes"].kind != JArray:
+    return @[]
+  for volume in podNode["spec"]["volumes"].items:
+    if volume.kind != JObject:
+      continue
+    if not volume.hasKey("persistentVolumeClaim"):
+      continue
+    let claim = volume["persistentVolumeClaim"]
+    if claim.kind != JObject:
+      continue
+    let name = claim.strField("claimName")
+    if name.len > 0:
+      result.add name
+
+proc leaseCandidates*(leaseNodes: seq[JsonNode], cluster: ClusterObservation):
+                 seq[JsonNode] =
+  ## The candidate primary Leases of a Cluster.
+  ##
+  ## A Lease belongs to a Cluster through its controlling owner reference.
+  ## The expected Lease NAME is the Cluster name, because the CNPG primary
+  ## Lease is named after the cluster (R09).
   result = @[]
-  for pvcNode in pvcNodes:
-    if pvcNode.strField("metadata", "namespace") !=
-       inst.identity.podRef.namespace:
+  for leaseNode in leaseNodes:
+    if leaseNode.strField("metadata", "namespace") !=
+       cluster.identity.namespace:
       continue
-    if pvcNode.strField("metadata", "labels", "cnpg.io/instanceName") !=
-       inst.identity.instanceName:
+    if not ownsCluster(leaseNode, cluster):
       continue
-    result.add(StorageIdentity(
-      pvcRef: pvcNode.resourceRefOf(rkPvc),
-      instanceName: inst.identity.instanceName,
-      role: pvcNode.strField("metadata", "labels", "cnpg.io/pvcRole"),
-      volumeName: pvcNode.strField("spec", "volumeName")))
+    result.add leaseNode
+
+proc collectLease*(leaseNodes: seq[JsonNode],
+                   cluster: ClusterObservation): LeaseObservation =
+  ## Reconciles the primary Lease evidence of a Cluster.
+  ##
+  ## The reconciliation is explicit (R09):
+  ##
+  ##  * the expected Lease name is the Cluster name;
+  ##  * several candidate Leases are a conflict, not a "first match wins";
+  ##  * the holder is compared with the observed primary;
+  ##  * the renew time and the lease duration determine the freshness.
+  var observation: LeaseObservation
+  observation.present = ObservedBool(state: esUnobserved,
+    detail: "no primary Lease was observed")
+  let candidates = leaseCandidates(leaseNodes, cluster)
+  observation.duplicateCandidates = candidates.len
+
+  if candidates.len == 0:
+    return observation
+
+  # The expected Lease is the one named after the Cluster.
+  var expected: seq[JsonNode] = @[]
+  for leaseNode in candidates:
+    if leaseNode.strField("metadata", "name") == cluster.identity.name:
+      expected.add leaseNode
+
+  var selected = expected
+  if selected.len == 0:
+    # No Lease carries the expected name. Every candidate is reported, and
+    # the holder is conflicting evidence rather than a silent first match.
+    selected = candidates
+    observation.holderConflicts = candidates.len > 1
+
+  var holders: seq[string] = @[]
+  for leaseNode in selected:
+    let holder = leaseNode.strField("spec", "holderIdentity")
+    if holder.len > 0 and holder notin holders:
+      holders.add holder
+  if holders.len > 1:
+    # Two candidate Leases disagree about the holder (R09).
+    observation.holderConflicts = true
+
+  observation.present = ObservedBool(state: esObserved, value: true)
+  observation.name = selected[0].strField("metadata", "name")
+  let holder = selected[0].strField("spec", "holderIdentity")
+  if holder.len > 0:
+    observation.holder = Observed(state: esObserved, value: holder)
+  else:
+    observation.holder = Observed(state: esMissing,
+      detail: "the Lease reports no holder identity")
+
+  let renew = selected[0].strField("spec", "renewTime")
+  if renew.len > 0:
+    observation.renewTime = Observed(state: esObserved, value: renew)
+  else:
+    observation.renewTime = Observed(state: esMissing,
+      detail: "the Lease reports no renew time")
+
+  let duration = selected[0].strField("spec", "leaseDurationSeconds")
+  if duration.len > 0:
+    try:
+      observation.leaseDurationSeconds = ObservedInt(state: esObserved,
+        value: parseInt(duration))
+    except ValueError:
+      observation.leaseDurationSeconds = ObservedInt(state: esInvalid,
+        detail: "the Lease duration is not an integer")
+  else:
+    observation.leaseDurationSeconds = ObservedInt(state: esMissing,
+      detail: "the Lease reports no duration")
+
+  observation
+
+proc storageFor*(pvcNodes: seq[JsonNode], inst: InstanceObservation;
+                 claims: seq[string]): seq[StorageIdentity] =
+  ## Associates the volume claims that an instance Pod actually mounts.
+  ##
+  ## A PVC is associated through the Pod volume-claim reference and the
+  ## namespace of the instance. The instance label is NOT an association:
+  ## a foreign or orphaned PVC that carries a matching label is never
+  ## accepted as the storage of the instance (R08).
+  ##
+  ## A claim that the Pod references but that was not collected is not
+  ## silently dropped: the observation records it as a missing resource
+  ## (R08).
+  result = @[]
+  for claimName in claims:
+    var found = false
+    for pvcNode in pvcNodes:
+      if pvcNode.strField("metadata", "namespace") !=
+         inst.identity.podRef.namespace:
+        continue
+      if pvcNode.strField("metadata", "name") != claimName:
+        continue
+      found = true
+      result.add(StorageIdentity(
+        pvcRef: pvcNode.resourceRefOf(rkPvc),
+        instanceName: inst.identity.instanceName,
+        role: pvcNode.strField("metadata", "labels", "cnpg.io/pvcRole"),
+        volumeName: pvcNode.strField("spec", "volumeName")))
+      break
+    if not found:
+      # The Pod mounts a claim that was not observed. The claim is
+      # recorded as missing evidence, never as an absent resource.
+      result.add(StorageIdentity(
+        pvcRef: ResourceRef(kind: rkPvc,
+          namespace: inst.identity.podRef.namespace, name: claimName),
+        instanceName: inst.identity.instanceName, role: "", volumeName: ""))
 
 proc normalizeObservation*(resources: CollectedResources,
                            target: ObservationTarget): seq[ClusterObservation] =
@@ -189,9 +358,25 @@ proc normalizeObservation*(resources: CollectedResources,
          cluster.identity.namespace:
         continue
       if not ownsCluster(podNode, cluster):
+        # A Pod in the namespace that the Cluster does not own is a
+        # CONTRADICTORY candidate. It is recorded as a finding, never
+        # silently discarded: its absence would otherwise make the
+        # instance count look like a scale operation (R08).
+        var ownerUid = ""
+        if podNode.hasKey("metadata") and
+           podNode["metadata"].hasKey("ownerReferences"):
+          for owner in podNode["metadata"]["ownerReferences"].items:
+            let uid = owner.strField("uid")
+            if uid.len > 0:
+              ownerUid = uid
+              break
+        observation.foreignPods.add(podNode.strField("metadata", "name"))
+        observation.foreignPodOwners.add(ownerUid)
         continue
       var inst = podNode.instanceObservationFrom(cluster.identity.clusterUid)
-      inst.storage = storageFor(scopedPvcs, inst)
+      # The storage identity comes from the Pod volume-claim references,
+      # never from the instance label (R08).
+      inst.storage = storageFor(scopedPvcs, inst, podClaimReferences(podNode))
       if activeBootstrap:
         inst.bootstrapJobActive = ObservedBool(state: esObserved, value: true)
       observation.instances.add(inst)
@@ -207,5 +392,19 @@ proc normalizeObservation*(resources: CollectedResources,
         value: leaseNode.strField("spec", "holderIdentity"))
       observation.leaseEvidence = Evidence(state: esObserved)
       break
+
+    # The primary Lease is reconciled explicitly. A conflicting holder, a
+    # duplicate candidate and an unexpected Lease name are recorded, not
+    # hidden (R09).
+    observation.lease = collectLease(scopedLeases, cluster)
+    if observation.lease.holderConflicts:
+      observation.leaseEvidence = Evidence(state: esConflicting,
+        detail: "the primary Lease candidates disagree about the holder")
+      observation.leaseHolder = Observed(state: esConflicting,
+        detail: "the primary Lease candidates disagree about the holder")
+    elif observation.lease.present.isKnown:
+      observation.leasePresent = observation.lease.present
+      observation.leaseHolder = observation.lease.holder
+      observation.leaseEvidence = Evidence(state: esObserved)
 
     result.add(observation)

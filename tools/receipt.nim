@@ -4,9 +4,19 @@
 ## suites actually produced. Human readable PASS/FAIL lines are presentation
 ## only: they are never the authority (F08, F14, Addendum A2).
 ##
+## The receipt owns the COMPLETE qualification sequence (R03):
+##
+##  1. freeze and identify the qualification inputs;
+##  2. build the executables from those inputs;
+##  3. record the executable identities;
+##  4. execute every mandatory suite;
+##  5. validate the actual execution records;
+##  6. recheck the subject and the executable identities;
+##  7. publish the qualification receipt.
+##
 ## The receipt binds the qualification to:
-##  * the complete tracked qualification subject (F10);
-##  * the SHA-256 digest of every executed executable (A10);
+##  * the complete tracked qualification subject (F10, R01, R02);
+##  * the SHA-256 digest of every executed executable (A10, R03);
 ##  * the structured execution records of every mandatory suite.
 ##
 ## A caller supplied ``--subject`` is treated as an EXPECTED identity to
@@ -17,6 +27,8 @@ import std/[os, strutils, json, algorithm]
 import ../tests/support/registry
 import ../src/eaw/adapters/digest
 import ../src/eaw/adapters/process_runner
+import ../src/eaw/qualification/subject
+import ../src/eaw/qualification/validation
 
 const
   SuiteNames* = ["unit", "integration", "contract", "process", "qualification"]
@@ -26,67 +38,81 @@ const
     ## The executable of every mandatory suite.
   SuiteDeadlineMs* = 120000
     ## The bounded lifetime of one suite execution.
-  ReceiptSchemaVersion* = "eaw.receipt/v1"
+  ReceiptSchemaVersion* = "eaw.receipt/v2"
+    ## The schema version of the receipt document.
+  GateBinaries* = ["gates", "receipt", "eaw", "proc_helper", "watchdog"]
+    ## The gate executables, which are part of the executable provenance.
+    ## The independent supervisor is included: it supervises the process
+    ## qualification from outside the runner under test (R06).
+  EvidenceDirName* = "build/evidence"
+    ## The ignored directory that holds the ordinary qualification output.
+  HistoricalReceipt* = ".factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json"
+    ## The immutable historical receipt of the predecessor ACT.
 
 proc repoRoot(): string =
   ## Resolves the repository root.
   currentSourcePath().parentDir().parentDir()
 
-proc subjectFiles(root: string): seq[string] =
-  ## The complete tracked qualification subject.
+proc buildCommand(root: string, target: string, entry: string,
+                  cache: string): seq[string] =
+  ## The argument vector that builds one executable.
   ##
-  ## Every tracked build and test input participates. Only the evidence
-  ## files are excluded, because committing a receipt must not invalidate
-  ## its own subject (F10).
-  let excluded = @[
-    repoRoot() / ".factory" / "evidence",
-    repoRoot() / "bin",
-    repoRoot() / ".nimcache"]
-  for pattern in walkDirRec(root / "src"):
-    result.add(pattern)
-  for pattern in walkDirRec(root / "tests"):
-    if pattern.splitFile().ext != ".json":
-      result.add(pattern)
-  for pattern in walkDirRec(root / "tools"):
-    result.add(pattern)
-  for name in ["Makefile", "eaw.nimble", "LICENSE", "AGENTS.md", "README.md"]:
-    let candidate = root / name
-    if fileExists(candidate):
-      result.add(candidate)
-  let workflow = root / ".github" / "workflows"
-  if dirExists(workflow):
-    for pattern in walkDirRec(workflow):
-      result.add(pattern)
-  result.sort()
-  var kept: seq[string] = @[]
-  for path in result:
-    var excludedPath = false
-    for skip in excluded:
-      if path.startsWith(skip):
-        excludedPath = true
-        break
-    if not excludedPath:
-      kept.add(path)
-  kept
+  ## The vector holds the ARGUMENTS only. The executable itself is the
+  ## first parameter of ``runBoundedProcess``: putting it into the vector
+  ## as well would pass it to the child as an argument (PROC-01).
+  result = @["c", "--hints:off", "--nimcache:" & (root / cache),
+             "--out:" & target, entry]
 
-proc subjectDigest(root: string): string =
-  ## The content identity of the qualification subject.
-  var accumulator = ""
-  for path in subjectFiles(root):
-    accumulator.add path & "\x00" & sha256File(path) & "\n"
-  sha256(accumulator)
+proc buildExecutable(root: string, target: string, entry: string,
+                     cache: string): (bool, string) =
+  ## Builds one executable from the frozen qualification inputs.
+  ##
+  ## The result is (ok, detail). A build failure is a failure of the
+  ## qualification: the receipt never executes a stale binary (R03).
+  let command = buildCommand(root, target, entry, cache)
+  let execution = runBoundedProcess("nim", command, 600000, 16 * 1024 * 1024,
+    root)
+  if execution.outcome != poCompleted:
+    return (false, "the build of " & target & " did not complete (" &
+      $execution.outcome & ")")
+  if execution.exitCode != 0:
+    # The compiler writes hints before the error. The error is the LAST
+    # non-empty line of the output, not the first one.
+    var detail = ""
+    for line in execution.stderr.strip().splitLines():
+      let trimmed = line.strip()
+      if trimmed.len > 0:
+        detail = trimmed
+    if detail.len == 0:
+      detail = "the build exited with " & $execution.exitCode
+    return (false, "the build of " & target & " failed: " & detail)
+  (true, "")
 
-proc subjectFileCount(root: string): int =
-  subjectFiles(root).len
+proc suiteEntryPoint(entry: string): string =
+  ## The entry point of one suite.
+  case entry
+  of "test_unit": "tests/unit/main.nim"
+  of "test_integration": "tests/integration/all.nim"
+  of "test_contract": "tests/contract/all.nim"
+  of "test_process": "tests/process/main.nim"
+  of "test_qualification": "tests/qualification/main.nim"
+  else: ""
 
 proc runSuite(root: string, name: string, binary: string):
            (int, seq[JsonNode], string) =
   ## Runs one suite and collects its structured execution records.
+  ##
+  ## A malformed line is a failure of the suite, never a silently discarded
+  ## line (R04). An unexpected process-runner outcome rejects the suite,
+  ## whatever its exit code says (R04).
   var records: seq[JsonNode] = @[]
   let path = root / "bin" / binary
   if not fileExists(path):
     return (-1, records, "the suite binary " & binary & " is missing")
   let execution = runBoundedProcess(path, @[], SuiteDeadlineMs, 16 * 1024 * 1024)
+  if execution.outcome != poCompleted:
+    return (-1, records, "the suite '" & name & "' ended with the unexpected " &
+      "outcome " & $execution.outcome)
   let text = execution.stdout & execution.stderr
   for line in text.splitLines():
     let trimmed = line.strip()
@@ -96,52 +122,77 @@ proc runSuite(root: string, name: string, binary: string):
       let node = parseJson(trimmed)
       if node.kind == JObject and node.hasKey("witness_id"):
         records.add(node)
+      else:
+        return (-1, records, "the suite '" & name &
+          "' emitted a malformed execution record")
     except JsonParsingError:
-      discard
+      return (-1, records, "the suite '" & name &
+        "' emitted a malformed execution record")
   (execution.exitCode, records, "")
 
-proc validateRecords(records: seq[JsonNode], problems: var seq[string]): bool =
-  ## Validates the structured execution records.
+proc buildAll(root: string; problems: var seq[string]): seq[string] =
+  ## Builds every executable of the qualification from the frozen inputs.
   ##
-  ## A malformed record, a failed record, a record without an assertion and
-  ## a duplicate identity all prohibit the qualification (A2).
-  var seen: seq[string] = @[]
-  for record in records:
-    for field in ["schema_version", "suite", "witness_id", "case_id", "status",
-                  "assertions_executed", "assertions_failed"]:
-      if not record.hasKey(field):
-        problems.add "an execution record is missing the field '" & field & "'"
-        return false
-    let id = record["witness_id"].getStr
-    let key = record["suite"].getStr & "/" & id & "/" &
-      record["case_id"].getStr & "/" &
-      (if record.hasKey("assertion_id"): record["assertion_id"].getStr else: "0")
-    if key in seen:
-      problems.add "the execution identity '" & key & "' is duplicated"
-      return false
-    seen.add(key)
-    if record["assertions_executed"].getInt < 1:
-      problems.add "the witness '" & id & "' executed no assertion"
-      return false
-    if record["status"].getStr != "passed":
-      problems.add "the witness '" & id & "' did not pass"
-      return false
-  true
+  ## The executables are built BEFORE they are executed and before their
+  ## identities are recorded. A build failure prohibits the qualification:
+  ## the receipt never executes a binary whose provenance it cannot
+  ## establish (R03).
+  ##
+  ## The receipt binary itself is NOT rebuilt here: it is the process that
+  ## is running. Rebuilding it in place would replace the running image.
+  ## Its provenance is established by the Makefile, which builds it from
+  ## the frozen subject before the receipt runs.
+  result = @[]
+  createDir(root / "bin")
+  for binary in GateBinaries:
+    if binary == "receipt":
+      continue
+    let entry = case binary
+      of "gates": "tools/gates.nim"
+      of "eaw": "src/eaw.nim"
+      of "proc_helper": "tests/support/proc_helper.nim"
+      of "watchdog": "tests/support/watchdog.nim"
+      else: ""
+    let (ok, detail) = buildExecutable(root, root / "bin" / binary, entry,
+      ".nimcache/qualification/" & binary)
+    if not ok:
+      problems.add detail
+      continue
+    result.add(binary)
+  for index in 0 ..< SuiteBinaries.len:
+    let binary = SuiteBinaries[index]
+    let entry = suiteEntryPoint(binary)
+    let (ok, detail) = buildExecutable(root, root / "bin" / binary, entry,
+      ".nimcache/qualification/" & binary)
+    if not ok:
+      problems.add detail
+      continue
+    result.add(binary)
 
 proc main(): int =
   let root = repoRoot()
   var expectedSubject = ""
+  var promote = false
   let args = commandLineParams()
   var i = 0
   while i < args.len:
     if args[i] == "--subject" and i + 1 < args.len:
       expectedSubject = args[i + 1]
       i += 2
+    elif args[i] == "--promote":
+      promote = true
+      i += 1
     else:
       i += 1
 
-  # Step 1: the subject identity is computed, never supplied.
-  let subject = subjectDigest(root)
+  var problems: seq[string] = @[]
+
+  # Step 1: freeze and identify the qualification inputs.
+  let manifest = subjectManifest(root)
+  let subject = subjectDigestOf(manifest)
+  let unreadable = unreadableSubjectInputs(manifest)
+  for path in unreadable:
+    problems.add "the mandatory input '" & path & "' could not be read"
   if expectedSubject.len > 0 and expectedSubject != subject:
     echo "QUALIFICATION: FAIL"
     echo "  the supplied subject identity does not match the computed one"
@@ -149,22 +200,34 @@ proc main(): int =
     echo "  computed: ", subject
     return 1
 
-  var problems: seq[string] = @[]
+  # Step 2: build the executables from the frozen inputs.
+  let built = buildAll(root, problems)
+
+  # Step 3: record the executable identities.
+  var executables: seq[JsonNode] = @[]
+  for binary in built:
+    let path = root / "bin" / binary
+    var executable = newJObject()
+    executable["binary"] = %binary
+    executable["sha256"] = %sha256File(path)
+    executables.add(executable)
+  # The receipt binary itself is part of the executable provenance, even
+  # though it is the running process and therefore not rebuilt here.
+  let receiptPath = root / "bin" / "receipt"
+  if fileExists(receiptPath):
+    var self = newJObject()
+    self["binary"] = %"receipt"
+    self["sha256"] = %sha256File(receiptPath)
+    executables.add(self)
+
+  # Step 4: execute every mandatory suite.
   var allRecords: seq[JsonNode] = @[]
   var suiteResults: seq[JsonNode] = @[]
-  var executables: seq[JsonNode] = @[]
   var assertions = 0
-
+  var executedSuites: seq[string] = @[]
   for index in 0 ..< SuiteNames.len:
     let suiteName = SuiteNames[index]
     let binary = SuiteBinaries[index]
-    let path = root / "bin" / binary
-    var executable = newJObject()
-    executable["suite"] = %suiteName
-    executable["binary"] = %binary
-    executable["sha256"] = %(if fileExists(path): sha256File(path) else: "")
-    executables.add(executable)
-
     let (code, records, problem) = runSuite(root, suiteName, binary)
     if problem.len > 0:
       problems.add problem
@@ -172,15 +235,22 @@ proc main(): int =
       problems.add "the suite '" & suiteName & "' exited with " & $code
     var suiteRecords: seq[JsonNode] = @[]
     for record in records:
-      if record["suite"].getStr != suiteName:
-        problems.add "the suite '" & suiteName & "' produced a record for '" &
-          record["suite"].getStr & "'"
       suiteRecords.add(record)
       allRecords.add(record)
       assertions += record["assertions_executed"].getInt
     if suiteRecords.len == 0:
       problems.add "the suite '" & suiteName & "' produced no execution record"
-    discard validateRecords(suiteRecords, problems)
+    else:
+      executedSuites.add suiteName
+
+    # Step 5: validate the actual execution records with the SHARED
+    # production validator (R04).
+    let validation = validateRecords(suiteRecords)
+    for detail in validation.problems:
+      problems.add "the suite '" & suiteName & "': " & detail
+    let placement = evaluateWitnessPlacement(suiteRecords)
+    for detail in placement.problems:
+      problems.add "the suite '" & suiteName & "': " & detail
 
     var entry = newJObject()
     entry["suite"] = %suiteName
@@ -188,29 +258,25 @@ proc main(): int =
     entry["records"] = %suiteRecords.len
     suiteResults.add(entry)
 
-  # Step 5: the executed identities are compared with the registry.
+  # The mandatory suites must all have run.
+  var requiredSuites: seq[string] = @[]
+  for name in SuiteNames:
+    requiredSuites.add name
+  let suiteCoverage = evaluateSuites(requiredSuites, executedSuites)
+  for detail in suiteCoverage.problems:
+    problems.add detail
+
+  # The mandatory obligations must all have been executed.
   var executedIds: seq[string] = @[]
   for record in allRecords:
     let id = record["witness_id"].getStr
     if id notin executedIds:
       executedIds.add(id)
-  var missing: seq[string] = @[]
-  for witness in allWitnesses():
-    if witness.id notin executedIds:
-      missing.add witness.id
-  if missing.len > 0:
-    problems.add "the mandatory witnesses were not executed: " &
-      missing.join(", ")
+  let coverage = evaluateCoverage(executedIds)
+  for detail in coverage.problems:
+    problems.add detail
 
-  # Unknown identities cannot satisfy the coverage (A07).
-  var known: seq[string] = @[]
-  for witness in allWitnesses():
-    known.add witness.id
-  for id in executedIds:
-    if id notin known:
-      problems.add "an unknown witness identity was executed: " & id
-
-  # Step 6: the subject is recomputed and the executables are re-digested.
+  # Step 6: recheck the subject and the executable identities.
   let subjectAfter = subjectDigest(root)
   if subjectAfter != subject:
     problems.add "the qualification subject changed during the qualification"
@@ -219,20 +285,22 @@ proc main(): int =
     let path = root / "bin" / binary
     let digestNow = if fileExists(path): sha256File(path) else: ""
     if digestNow != executable["sha256"].getStr:
-      problems.add "the suite executable '" & binary & "' changed during the " &
+      problems.add "the executable '" & binary & "' changed during the " &
         "qualification"
 
   var doc = newJObject()
   doc["schema_version"] = %ReceiptSchemaVersion
   doc["witness_schema_version"] = %WitnessSchemaVersion
   doc["act_id"] = %"ACT-EAW-M0-FOUNDATION-CORRECTION-01"
-  doc["subject_tree_oid"] = %subject
-  doc["subject_files"] = %subjectFileCount(root)
+  doc["amendment"] = %"B"
+  doc["subject_sha256"] = %subject
+  doc["subject_files"] = %manifest.entries.len
+  doc["subject_exclusions"] = %manifest.excluded
   doc["witnesses_executed"] = %allRecords.len
   doc["distinct_witnesses"] = %executedIds.len
   doc["mandatory_witnesses_required"] = %allWitnesses().len
-  doc["mandatory_witnesses_executed"] = %(allWitnesses().len - missing.len)
-  doc["mandatory_witnesses_missing"] = %missing.len
+  doc["mandatory_witnesses_executed"] = %(allWitnesses().len - coverage.missing.len)
+  doc["mandatory_witnesses_missing"] = %coverage.missing.len
   doc["assertions_executed"] = %assertions
   var suiteArray = newJArray()
   for entry in suiteResults:
@@ -247,7 +315,7 @@ proc main(): int =
     recordArray.add(record)
   doc["execution_records"] = recordArray
   var missingArray = newJArray()
-  for id in missing:
+  for id in coverage.missing:
     missingArray.add(%id)
   doc["missing_witnesses"] = missingArray
   var problemArray = newJArray()
@@ -256,11 +324,18 @@ proc main(): int =
   doc["problems"] = problemArray
   doc["status"] = %(if problems.len == 0: "passed" else: "failed")
 
-  let target = root / ".factory" / "evidence" /
-    "ACT-EAW-M0-FOUNDATION-CORRECTION-01" / "09-test-receipt.json"
-  createDir(target.parentDir())
-  writeFile(target, $doc & "\n")
-  echo "receipt written: ", target
+  # Receipt custody: an ordinary run never overwrites the committed
+  # historical evidence (R11, W1). The ordinary output lives in an ignored
+  # build directory; an exact receipt is promoted explicitly.
+  let ordinary = root / EvidenceDirName / "receipt.json"
+  createDir(ordinary.parentDir)
+  writeFile(ordinary, $doc & "\n")
+  echo "receipt written: ", ordinary
+  if promote:
+    let promoted = root / HistoricalReceipt
+    createDir(promoted.parentDir)
+    writeFile(promoted, $doc & "\n")
+    echo "receipt promoted: ", promoted
   echo "subject: ", subject
   echo "witnesses executed: ", allRecords.len, " (", executedIds.len, " distinct)"
   if problems.len > 0:

@@ -1,77 +1,64 @@
-# 08 — Negative controls
+# 08 — Negative controls (W5, closes F09 and R05, R06)
 
-Every control executes against an isolated temporary subject. No permanent
-test overwrites a tracked source file, and the production repository is
-verified to be byte-identical after the controls have run.
+## The rule
 
-## The permanent qualification negative controls
+A negative control qualifies the gate only when it exercises the PRODUCTION
+MECHANISM it claims to qualify. A control that exercises an auxiliary
+function is a defect: the predecessor tree carried exactly that defect
+(R05).
 
-| ID  | Negative control                                      | Result |
-| --- | ----------------------------------------------------- | ------ |
-| Q01 | A mandatory witness remains in the source but is not invoked | **rejected** |
-| Q02 | A mandatory suite is omitted                          | **rejected** |
-| Q03 | A mandatory witness is explicitly skipped             | **rejected** |
-| Q04 | A witness fails but the enclosing suite returns success | **rejected** |
-| Q05 | A malformed execution record                          | **rejected** |
-| Q06 | An empty execution receipt                            | **rejected** |
-| Q07 | A source file contains 501 physical lines             | **rejected** |
-| Q08 | A qualification input changed after the receipt        | **rejected** |
-| Q09 | A stale receipt reused for a different source tree     | **rejected** |
+| Control | The predecessor assertion                                   | The corrected assertion                                    |
+| ------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| A03      | An empty record collection is rejected                       | The production output bound is enforced and the overflow is a dedicated outcome |
+| A09      | The real digest differs from 64 zeroes                       | The production subject identity is computed and compared against the false identity |
+| A10      | Two different file contents have different hashes            | The stale executable is not the qualified executable, and the build output does not change the subject |
+| A11      | Editing a file changes its hash                              | The production subject recomputation detects a mid-qualification change |
+| A17      | An altered license has a different hash                      | The altered license changes the PRODUCTION subject identity |
+| A20      | A sleeping subprocess leaves an unrelated source file unchanged | A control that ACTUALLY modifies an isolated subject is terminated, and the production source is byte-identical |
+| Q09      | Two subject digests differ                                   | A stale receipt is rejected for a different subject identity |
 
-## The addendum controls
+## The controls that were ADDED
 
-| ID  | Negative control                                      | Result |
-| --- | ----------------------------------------------------- | ------ |
-| A01 | A genuine output overflow is distinguished from an ordinary process failure | **rejected** |
-| A02 | Invalid subprocess arguments cannot satisfy an overflow witness | **rejected** |
-| A03 | Disabling the output bound causes the qualification to fail | **rejected** |
-| A04 | A successful empty suite is rejected                  | **rejected** |
-| A05 | A failed witness with a suite exit of 0 is rejected   | **rejected** |
-| A06 | A missing mandatory witness with a suite exit of 0 is rejected | **rejected** |
-| A07 | An unknown witness identity cannot satisfy the coverage | **rejected** |
-| A08 | A duplicate execution record cannot inflate the coverage | **rejected** |
-| A09 | A false caller-supplied subject identity is rejected  | **rejected** |
-| A10 | A stale executable reuse is rejected                  | **rejected** |
-| A11 | A subject change during the qualification is detected | **rejected** |
-| A12 | A hanging test suite fails within the outer deadline  | **rejected** |
-| A13 | An excessive test-suite output is bounded             | **rejected** |
-| A14 | Repeated process execution does not leak descriptors  | **rejected** |
-| A15 | An unreadable mandatory source causes a gate failure  | **rejected** |
-| A16 | A missing mandatory source root causes a gate failure | **rejected** |
-| A17 | An altered license content is detected                | **rejected** |
-| A18 | A structured witness record survives a JSON round trip | **rejected** |
-| A19 | Malformed fencing evidence cannot mean unfenced        | **rejected** |
-| A20 | A forced termination of a negative control leaves the source unchanged | **rejected** |
+Fifteen obligations were added, because the properties they qualify had no
+witness at all:
 
-## The isolation guarantee
+| Control | Property                                                     |
+| ------- | ------------------------------------------------------------ |
+| A21     | A JSON fixture is a mandatory qualification input             |
+| A22     | The subject identity is independent of the checkout location  |
+| A23     | An unreadable mandatory input fails the qualification closed  |
+| A24     | The production validator rejects a malformed witness record   |
+| A25     | A mandatory case identity emitted by the wrong suite is rejected |
+| C27     | The compatibility matrix is bounded to the researched releases |
+| C28     | An unresearched operator version yields no capability claim   |
+| C29     | The Pod volume-claim reference is the storage authority       |
+| C30     | The CNPG ownership contract requires a controlling owner      |
+| C31     | A cardinality mismatch is not an active scale operation       |
+| C32     | The primary Lease is reconciled with the observed primary      |
+| C33     | A retrying bootstrap Job is still active                      |
+| C34     | An unknown bootstrap state is consumed by the classification  |
+| C35     | The domain form of the telemetry absence obligation            |
+| C36     | The SHA-256 implementation matches the published vectors       |
 
-The predecessor `tests/contract/gates_test.nim` overwrote the real
-`tests/unit/main.nim` and created a probe under `src/eaw/domain/`. A
-`finally` block does not protect against SIGKILL, a host failure or a
-concurrent execution.
+## The isolation
 
-The corrected control copies the subject into a temporary directory:
+Every permanent negative control executes against an **isolated temporary
+subject**. The production repository is never modified. A20 proves it: the
+control modifies the isolated subject and then hangs, the control is
+terminated at the deadline, and the production source is byte-identical
+before and after.
 
-```nim
-proc isolatedCopy(): string =
-  let source = repoRoot()
-  let target = getTempDir() / ("eaw-gate-control-" & $getCurrentProcessId())
-  removeDir(target)
-  createDir(target)
-  for dirName in ["src", "tests", "tools"]:
-    copyDir(source / dirName, target / dirName)
-  ...
-```
+## The SHA-256 known-answer test
 
-and asserts the isolation explicitly:
+The digest binds the qualification subject and the executable identities. A
+wrong digest would silently invalidate the qualification, so the
+implementation is checked against the published NIST test vectors (C36):
 
-```nim
-harness.check("T28", "the negative controls did not modify the test source",
-  readFile(witnessFile) == originalWitness)
-harness.check("T28", "the negative controls did not modify the gate source",
-  readFile(gatesFile) == originalGates)
-```
+| Message                       | Digest                                                             |
+| ----------------------------- | ------------------------------------------------------------------ |
+| the empty message             | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `abc`                         | `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad` |
+| the 56 character message      | `248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1` |
+| one million `a` characters    | `cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0` |
 
-The `A20` witness repeats the check after a **forcibly terminated** control
-process, so the guarantee holds under the failure mode that the `finally`
-block could not survive.
+The vectors were independently confirmed with `shasum -a 256`.

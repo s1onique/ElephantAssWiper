@@ -41,6 +41,7 @@ proc runAdapterIntegrations*(): int =
   let harness = newHarness("integration")
 
   # T29 fixture execution succeeds without Kubernetes
+  harness.setCase("fixture-scenarios")
   let (ok, healthyCollection, err) = loadFixture(fixturePath("healthy"))
   harness.check("T29", "the healthy fixture loads without Kubernetes",
     ok, err)
@@ -53,6 +54,7 @@ proc runAdapterIntegrations*(): int =
   let request = InspectRequest(namespace: "database", clusterName: "elephant",
     contextName: "", allNamespaces: false)
   let outcome = runInspect(request, healthyCollection)
+  harness.setCase("cnpg-mapping")
   harness.checkEqual("T22", "the fixture uses the production assessment path",
     outcome.assessments.len, 1)
   harness.checkEqual("T22", "the fixture assessment matches the expected lifecycle",
@@ -64,6 +66,7 @@ proc runAdapterIntegrations*(): int =
       outcome.assessments[0].verdict)
 
   # T16 resource collection forbidden
+  harness.setCase("forbidden-collection")
   harness.checkEqual("T16", "a forbidden collection is not an empty collection",
     $classifyStderr("Error from server (Forbidden): pods is forbidden",
       1), "coForbidden")
@@ -72,6 +75,7 @@ proc runAdapterIntegrations*(): int =
       coObserved)
 
   # T17 API transport failure
+  harness.setCase("transport-failure")
   harness.checkEqual("T17", "a transport failure is distinguished",
     $classifyStderr("Unable to connect to the server: dial tcp: connection refused",
       1), "coUnavailable")
@@ -82,6 +86,7 @@ proc runAdapterIntegrations*(): int =
   let malformed = CommandResult(outcome: coObserved,
     stdout: "{ this is not json ")
   let (parsedOk, _) = parseJson(malformed)
+  harness.setCase("malformed-json")
   harness.check("T18", "malformed JSON is rejected", not parsedOk)
   let malformedOutcome = CommandResult(outcome: coInvalidJson)
   harness.check("T18", "an invalid JSON outcome is distinct from observed",
@@ -96,6 +101,7 @@ proc runAdapterIntegrations*(): int =
   config.requestTimeoutSeconds = 30
   let timeoutAdapter = newKubernetesAdapter(config)
   let timedOut = timeoutAdapter.runBounded(@["silent-timeout"])
+  harness.setCase("subprocess-timeout")
   harness.checkEqual("T19", "a subprocess that exceeds the deadline is reported",
     $timedOut.outcome, "coDeadlineExceeded")
   harness.check("T19", "a timed out subprocess is never observed",
@@ -115,6 +121,7 @@ proc runAdapterIntegrations*(): int =
   let boundAdapter = newKubernetesAdapter(config)
   let overflow = boundAdapter.runBounded(
     @["output-overflow", $AttemptedOutputBytes])
+  harness.setCase("subprocess-output-overflow")
   harness.checkEqual("T20", "output beyond the configured bound is rejected",
     $overflow.outcome, "coOutputLimitExceeded")
   harness.check("T20", "the bounded output never exceeds the bound",
@@ -132,6 +139,7 @@ proc runAdapterIntegrations*(): int =
   let echoAdapter = newKubernetesAdapter(config)
   let injected = echoAdapter.runBounded(
     @["echo", "$(touch /tmp/eaw-should-not-exist)"])
+  harness.setCase("no-shell-interpolation")
   harness.check("T21", "a shell metacharacter is passed through literally",
     injected.stdout.contains("$(touch /tmp/eaw-should-not-exist)"))
   harness.check("T21", "a shell metacharacter does not create a file",
@@ -149,8 +157,10 @@ proc runAdapterIntegrations*(): int =
 
   # T16/T17 in the collection layer: a denied or failed collection must not
   # be interpreted as an empty cluster collection.
+  harness.setCase("forbidden-collection")
   harness.check("T16", "a denied collection never yields an observed collection",
     coForbidden != coObserved and coForbidden != coAbsent)
+  harness.setCase("transport-failure")
   harness.check("T17", "a failed collection never yields an observed collection",
     coUnavailable != coObserved and coUnavailable != coAbsent)
 
@@ -164,6 +174,7 @@ proc runAdapterIntegrations*(): int =
        "instances":3,"readyInstances":3}}
     """)
   let mapped = phaseNode.clusterObservationFrom()
+  harness.setCase("cnpg-mapping")
   harness.checkEqual("T22", "the CNPG phase string is preserved",
     mapped.phase.value, "Cluster in healthy state")
   harness.checkEqual("T22", "the CNPG generation is preserved",

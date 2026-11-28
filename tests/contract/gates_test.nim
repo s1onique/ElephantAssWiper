@@ -111,8 +111,10 @@ proc runGateContracts*(): int =
 
   # The repository passes again once the isolated probes are removed.
   let (restoredCode, restoredOut) = runGates(repoRoot())
+  harness.setCase("source-length-gate")
   harness.checkEqual("T27", "the repository passes once the probes are removed",
     restoredCode, 0)
+  harness.setCase("witness-gate")
   harness.check("T28", "the restored gate report shows no failure",
     restoredOut.contains("GATES: PASS"))
 

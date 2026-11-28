@@ -120,10 +120,18 @@ type
     instances*: seq[InstanceObservation]
     hibernated*: ObservedBool
     fencedInstances*: seq[string]
+    foreignPods*: seq[string]
+      ## The names of the Pods in the namespace that the Cluster does not
+      ## own. They are contradictory candidates, not discarded resources
+      ## (R08).
+    foreignPodOwners*: seq[string]
+      ## The owner UIDs of the foreign Pods.
     divergedInstances*: seq[string]
     reconciledGeneration*: int64
     leasePresent*: ObservedBool
     leaseHolder*: Observed
+    lease*: LeaseObservation
+      ## The reconciled primary Lease evidence (R09).
     instanceStatus*: Table[string, string]
     collectionErrors*: seq[string]
     collections*: seq[ResourceCollection]
@@ -142,6 +150,25 @@ type
       ## The authority of the reconciliation generation observation.
     capabilities*: seq[CapabilitySupport]
       ## The support level of every optional CNPG capability (F07).
+
+  LeaseObservation* = object
+    ## Everything observed about the primary Lease of a Cluster.
+    present*: ObservedBool
+      ## Whether a Lease was observed at all.
+    name*: string
+      ## The observed Lease name.
+    holder*: Observed
+      ## The observed ``spec.holderIdentity``.
+    holderConflicts*: bool
+      ## Two candidate Leases disagree about the holder (R09).
+    duplicateCandidates*: int
+      ## The number of candidate Leases that were observed (R09).
+    renewTime*: Observed
+      ## The observed ``spec.renewTime``.
+    leaseDurationSeconds*: ObservedInt
+      ## The observed ``spec.leaseDurationSeconds``.
+    expiresAt*: Observed
+      ## The computed expiry, derived from the renew time and the duration.
 
   ClusterCollection* = object
     ## A set of clusters observed in a single collection round.

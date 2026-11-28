@@ -1,43 +1,66 @@
-# 07 — Compatibility corrections (W7, closes F12)
+# 07 — Compatibility authority (W3, closes F07 and R10)
 
-The work was kept narrowly scoped to correcting the existing documentation.
-No metrics scraper was implemented and no custom monitoring was authorised.
+## The model is an explicit, researched matrix
 
-## The corrections
+The predecessor reduced the operator version to three numeric components and
+then compared them against a minimum version. Every parseable version
+therefore supported the primary Lease, including the releases that the
+project's own research identifies as predating the feature, and a version
+that no research ever read (`1.99.0`, `2.0.0`) received positive capability
+claims (R10).
 
-| Topic                          | Correction                                                        |
-| ------------------------------ | ------------------------------------------------------------------ |
-| Immutability of the sources    | Every upstream source must be named by an immutable release tag or an exact commit. A mutable branch such as `main` is never a verification source. |
-| CNPG 1.31 bootstrap            | The concrete representation is documented: the `bootstrap-instance` init container and the `cnpg.io/bootstrapPending` annotation, which is removed on success. |
-| Bootstrap completion semantics | The container remains in the Pod specification for the whole Pod lifetime, so its mere presence is never evidence of an active bootstrap. |
-| Primary Lease                  | The capability, the identity and the freshness semantics are separated from the administrative fencing. |
-| Replica replacement annotation | The patch-level behaviour is retained.                              |
-| Divergence fencing             | The operator's divergence **containment** is distinguished from **administrative fencing**. The containment is not a permanent rebuild prohibition. |
-| Default slot metrics           | The default replication-slot metrics must be inspected at the relevant release tags before EAW concludes that a custom metric is necessary. |
-| `restart_lsn`                  | The slot retention distance, `LSN_current - LSN_restart`.            |
-| `safe_wal_size`                | The remaining WAL safety budget, **not** the retained bytes and **not** the number of bytes on disk. |
-| Barman Cloud plugin            | The native backup status fields stop being updated after the migration to a plugin-based backup system, so EAW must not read them as current recoverability evidence. |
-| Operator version               | The documented, the observed and the qualified versions are now three distinct notions. |
+The compatibility model is now a matrix of the release families that EAW
+actually read:
 
-## The quantities EAW must not conflate
+| Family | Read from                                    |
+| ------ | -------------------------------------------- |
+| 1.27   | The 1.27 release notes                        |
+| 1.28   | The 1.28 release notes                        |
+| 1.29   | The 1.29 release notes, labels and monitoring |
+| 1.30   | The 1.30 release notes and replication model  |
+| 1.31   | The 1.31.0-rc1 release notes                  |
 
-```
-slot retention distance = LSN_current - LSN_restart
-replica replay lag      = LSN_current - LSN_replay
-```
+A release outside those families yields `csUnknown` for EVERY capability.
+EAW may then still observe conservatively, but it never claims that a
+capability is present.
 
-These are two different quantities and neither is a byte count. A byte count
-requires the WAL segment size and the number of retained segments, and even
-then it is an estimate rather than an observation. EAW reports LSN distances
-and never a "retained bytes" figure that it cannot observe.
+## The capabilities
 
-## The compatibility model is version aware
+| Capability                        | 1.27   | 1.28   | 1.29   | 1.30   | 1.31   | Unresearched |
+| --------------------------------- | ------ | ------ | ------ | ------ | ------ | ------------ |
+| Native divergence detection      | Absent | Absent | Absent | Absent | Verify | Unknown      |
+| Primary Lease                     | Absent | Absent | Absent | Verify | Verify | Unknown      |
+| Bootstrap init container          | Absent | Absent | Absent | Absent | Verify | Unknown      |
+| Bootstrap Job                     | Verify | Verify | Verify | Verify | Absent | Unknown      |
+| Replica rebuild annotation        | Absent | Verify | Verify | Verify | Verify | Unknown      |
 
-The predecessor model was **version informed**: it carried knowledge
-gathered from several CNPG releases. It is now **version aware**:
-`src/eaw/domain/compatibility.nim` selects a runtime contract from the
-observed operator version.
+## The version parser
 
-An unknown or unparsable operator version yields `csUnknown` for every
-capability. EAW may then still observe conservatively, but it never claims
-that a capability is present and it never claims compatibility.
+The parser accepts an optional `v` prefix, an optional pre-release suffix
+and an optional build suffix. The required counterexamples behave as follows
+(C27):
+
+| Input        | Parsed            | Primary Lease | Divergence |
+| ------------ | ----------------- | ------------- | ---------- |
+| `1.27.0`     | 1.27.0            | `csUnsupported` | `csUnsupported` |
+| `1.28.0`     | 1.28.0            | `csUnsupported` | `csUnsupported` |
+| `1.29.0`     | 1.29.0            | `csUnsupported` | `csUnsupported` |
+| `1.30.0`     | 1.30.0            | `csSupported`   | `csUnsupported` |
+| `1.30.1`     | 1.30.1            | `csSupported`   | `csUnsupported` |
+| `1.31.0-rc1` | 1.31.0, pre-release | `csSupported`   | `csSupported` |
+| `v1.30.1`    | 1.30.1            | `csSupported`   | `csUnsupported` |
+| `1.99.0`     | 1.99.0            | `csUnknown`     | `csUnknown` |
+| `2.0.0`      | 2.0.0             | `csUnknown`     | `csUnknown` |
+| `malformed`  | invalid           | `csUnknown`     | `csUnknown` |
+
+## The three notions of version
+
+| Notion      | Meaning                                                  |
+| ----------- | -------------------------------------------------------- |
+| Documented  | The release family EAW read in the upstream sources.       |
+| Observed   | The version the operator reports through the annotation.   |
+| Qualified  | The version against which the offline fixtures were verified. |
+
+The three are never confused. The capability model is version aware: it
+selects a runtime contract from the OBSERVED version. An unknown or
+unresearched version yields `csUnknown` for every capability.

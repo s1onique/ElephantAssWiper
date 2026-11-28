@@ -308,10 +308,28 @@ slot retention distance = LSN_current - LSN_restart
 replica replay lag      = LSN_current - LSN_replay
 ```
 
-These are two different quantities and neither is a byte count. A byte count
-requires the WAL segment size and the number of retained segments, and even
-then it is an estimate rather than an observation. EAW therefore reports LSN
-distances and never a "retained bytes" figure that it cannot observe.
+**These distances ARE byte counts.** PostgreSQL defines `pg_wal_lsn_diff` as
+the number of bytes between two WAL locations. The distinction EAW must
+make is therefore NOT "LSN versus bytes"; it is **logical WAL byte distance**
+versus **physical disk occupancy**:
+
+| Quantity                | Unit  | Meaning                                                     |
+| ----------------------- | ----- | ----------------------------------------------------------- |
+| Slot retention distance | Bytes | Logical distance from the restart LSN to the current WAL position |
+| Replay lag              | Bytes | Logical distance from the replay LSN to the reference WAL position |
+| `safe_wal_size`         | Bytes | Remaining WAL generation budget before a potential slot loss |
+| Physical WAL occupancy  | Bytes | The actual or measured filesystem consumption                |
+
+The first three are computed from LSN arithmetic and are byte counts by
+definition. The fourth is a *measurement* of the filesystem: it is not
+derivable from an LSN distance, because the WAL directory also holds
+segments that no slot requires, and because segment recycling makes the
+disk footprint lag behind the logical distance.
+
+EAW reports the logical distances as bytes, and it reports the physical
+occupancy only when it has actually measured it. It never presents an LSN
+distance as a disk measurement (R13).
+
 
 CNPG already documents default replication-slot metrics that carry the lag
 from the primary. The exact SQL expressions behind those metrics must be

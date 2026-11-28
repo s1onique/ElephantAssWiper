@@ -33,6 +33,10 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # The committed-range check needs the history behind the checked
+          # out commit. A shallow checkout makes `HEAD~1` unresolvable and
+          # the range check fails on a defect-free tree (R12).
+          fetch-depth: 0
 
       - name: Set up the pinned Nim toolchain
         uses: jiro4989/setup-nim-action@5b76838c265084ddc64a185f493eeadb5e6c46d9 # v1.4.0
@@ -79,8 +83,28 @@ jobs:
           # The range check must cover the committed history, not only the
           # working tree. A clean working tree would otherwise pass a
           # committed range that still carries a whitespace defect.
-          git diff --check "${{ github.event.pull_request.base.sha || 'HEAD~1' }}..HEAD"
-          if [ -n "$(git diff --check HEAD~1..HEAD)" ]; then
+          #
+          # The base is the pull request base when it is known, and the
+          # first parent of HEAD otherwise. The range must exist: a
+          # missing base is a failure of the check, never a silent pass
+          # (R12).
+          BASE="${{ github.event.pull_request.base.sha }}"
+          if [ -z "$BASE" ]; then
+            BASE="$(git rev-parse HEAD~1 2>/dev/null || true)"
+          fi
+          if [ -z "$BASE" ]; then
+            echo "the base of the committed range could not be resolved"
+            exit 1
+          fi
+          if ! git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+            echo "the base commit $BASE is not present in the checkout"
+            exit 1
+          fi
+          if [ -n "$(git diff --check "$BASE..HEAD")" ]; then
             echo "the committed range carries a whitespace defect"
+            exit 1
+          fi
+          if ! git diff --check; then
+            echo "the working tree carries a whitespace defect"
             exit 1
           fi

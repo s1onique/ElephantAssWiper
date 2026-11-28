@@ -97,21 +97,47 @@ proc topologyHealth*(cluster: ClusterObservation): HealthStatus =
   ## every instance is Ready. A missing primary identity makes the topology
   ## unknown rather than degraded, because the absence of evidence is not
   ## evidence of a fault.
+  ##
+  ## During an active scale operation the topology is DEGRADED: the
+  ## desired instances are not all present yet. That is a known, explained
+  ## shortcoming, not an unknown observation (R08).
   if not cluster.phase.isKnown:
-    return hsUnknown
-  if cluster.phase.value != PhasesHealthy:
     return hsUnknown
   if cluster.currentPrimary.state != esObserved:
     return hsUnknown
   if cluster.instances.len == 0:
     return hsUnknown
+  # An instance whose ownership is not conclusive makes the topology
+  # unknown: the instance count itself is not trustworthy (R08).
+  for inst in cluster.instances:
+    if inst.ownedByCluster.state != esObserved:
+      return hsUnknown
+  # A Pod in the namespace that the Cluster does not own is a
+  # contradictory candidate. The instance count is therefore not
+  # trustworthy either (R08).
+  if cluster.foreignPods.len > 0:
+    return hsUnknown
+  var notReady = false
   for inst in cluster.instances:
     if not inst.ready.isKnown:
       return hsUnknown
     if not inst.ready.value:
-      return hsDegraded
+      notReady = true
   if cluster.desiredInstances.isKnown and
      cluster.desiredInstances.value != cluster.instances.len:
+    # The topology is short of the desired count.
+    if cluster.phase.value == PhasesHealthy:
+      return hsDegraded
+    if classifyLifecycle(cluster) == clScaling:
+      # An active scale operation explains the shortfall, so the topology
+      # is degraded rather than unknown (R08).
+      return hsDegraded
+    return hsUnknown
+  if cluster.phase.value != PhasesHealthy:
+    # The operator reports a transition. The topology is not a stable
+    # healthy topology, and the transition is not a fault either.
+    return hsUnknown
+  if notReady:
     return hsDegraded
   hsHealthy
 
@@ -211,6 +237,12 @@ proc assess*(cluster: ClusterObservation): ClusterAssessment =
       topologyComplete = false
       assessment.findings.add("the " & entry.resource & " collection is " &
         $entry.state)
+  # A Pod that the Cluster does not own makes the topology evidence
+  # incomplete: the instance count is not established (R08).
+  for foreign in cluster.foreignPods:
+    topologyComplete = false
+    assessment.findings.add("the pod " & foreign &
+      " is not owned by the cluster")
   assessment.topologyEvidenceComplete = topologyComplete
   assessment.replicationEvidenceComplete = false
   assessment.archiveEvidenceComplete = false

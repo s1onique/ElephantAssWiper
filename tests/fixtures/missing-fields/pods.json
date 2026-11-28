@@ -31,7 +31,8 @@
           {
             "name": "postgres"
           }
-        ]
+        ],
+        "volumes": []
       },
       "status": {}
     }

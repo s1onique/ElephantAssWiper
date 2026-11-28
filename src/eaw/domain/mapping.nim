@@ -40,7 +40,7 @@ proc strField*(node: JsonNode, path: varargs[string]): string =
   else:
     ""
 
-proc boolField(node: JsonNode, path: varargs[string]): bool =
+proc boolField*(node: JsonNode, path: varargs[string]): bool =
   ## Reads a nested boolean field, returning false when absent.
   var current = node
   for key in path:

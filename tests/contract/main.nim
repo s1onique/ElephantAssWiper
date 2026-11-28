@@ -114,14 +114,13 @@ proc runCliContracts*(): int =
   harness.check("T23", "the machine readable output is stable",
     jsonOut == jsonOut2)
 
+  # T30 sensitive diagnostic content is not emitted
+  harness.setCase("no-sensitive-output")
   # No ANSI control sequences and no emoji in the machine readable output.
   harness.check("T30", "the JSON output carries no ANSI escape sequence",
     "\x1b" notin jsonOut)
   harness.check("T30", "the JSON output carries no emoji",
     "\u2764" notin jsonOut and "\U0001F418" notin jsonOut)
-
-  # T30 sensitive diagnostic content is not emitted
-  harness.setCase("no-sensitive-output")
   harness.check("T30", "the JSON output carries no bearer token",
     "Bearer " notin jsonOut)
   harness.check("T30", "the JSON output carries no password",
@@ -154,6 +153,7 @@ proc runCliContracts*(): int =
   # The fixture path never requires Kubernetes.
   let (fixtureCode, fixtureOut, _) = runEaw(
     @["inspect", "--fixture", fixtureDir])
+  harness.setCase("exit-codes")
   harness.check("T24", "the fixture inspection produces a report",
     fixtureOut.contains("Cluster:"))
   harness.check("T24", "the fixture inspection reports the lifecycle",

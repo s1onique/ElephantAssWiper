@@ -4,6 +4,12 @@
 #
 # Every target works from a clean checkout. The Nimble tasks delegate to
 # this Makefile, so there is exactly one qualification path (F11).
+#
+# The qualification sequence is owned by ONE target. The receipt generator
+# builds the executables, executes the suites and publishes the receipt, so
+# the receipt can never execute a binary whose provenance it cannot
+# establish (R03). The prerequisites of `check` therefore run SERIALLY:
+# a parallel Make would otherwise race the receipt against the compilation.
 
 NIM ?= nim
 BIN_DIR := bin
@@ -12,10 +18,11 @@ TESTS_DIR := tests
 TOOLS_DIR := tools
 NIMCACHE_DIR ?= $(CURDIR)/.nimcache
 
-EVIDENCE_DIR := $(CURDIR)/.factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01
+EVIDENCE_DIR := $(CURDIR)/build/evidence
+PROMOTED_RECEIPT := $(CURDIR)/.factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
-        test-qualification helper lint receipt check clean
+        test-qualification helper lint receipt check clean promote-receipt
 
 all: build
 
@@ -43,13 +50,20 @@ helper:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
 	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/proc_helper $(TESTS_DIR)/support/proc_helper.nim
 
-test-process: helper
+# The independent supervisor. It supervises the process qualification from
+# OUTSIDE the runner under test, so a defect in the runner cannot disable
+# the supervision (R06).
+watchdog:
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/watchdog
+	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/watchdog --out:$(BIN_DIR)/watchdog $(TESTS_DIR)/support/watchdog.nim
+
+test-process: helper watchdog
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/test_process $(TESTS_DIR)/process/main.nim
 
 # The qualification negative controls execute against isolated temporary
 # subjects. They never modify the production tree (F09).
-test-qualification:
+test-qualification: helper watchdog
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/qualification
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/qualification --out:$(BIN_DIR)/test_qualification $(TESTS_DIR)/qualification/main.nim
 
@@ -57,17 +71,34 @@ lint:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/gates
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/gates --out:$(BIN_DIR)/gates $(TOOLS_DIR)/gates.nim
 
-# The receipt is part of the qualification, not an optional follow-up. It
-# binds the executed binaries and the qualification subject to their
-# content, and it reconciles the executed witnesses with the mandatory
-# registry (F08, F14, F15).
-# The receipt runs the suites itself, against freshly built executables.
+# The receipt is part of the qualification, not an optional follow-up.
+#
+# The receipt generator OWNS the complete sequence: it freezes the
+# qualification inputs, builds every executable from them, records the
+# executable identities, executes every mandatory suite, validates the
+# actual execution records, rechecks the subject and the executable
+# identities, and only then publishes the receipt (R03).
+#
+# The ordinary output goes into the ignored build/evidence directory. The
+# committed historical evidence is never overwritten by an ordinary run
+# (R11). Use `make promote-receipt` to publish it deliberately.
 receipt:
-	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/receipt
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/receipt $(EVIDENCE_DIR)
 	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/receipt --out:$(BIN_DIR)/receipt $(TOOLS_DIR)/receipt.nim
 	$(BIN_DIR)/receipt
 
-check: lint test receipt
+# Publishes the last ordinary receipt into the committed evidence. It is an
+# explicit act, never a side effect of `make check` (R11).
+promote-receipt:
+	@mkdir -p $(dir $(PROMOTED_RECEIPT))
+	cp $(EVIDENCE_DIR)/receipt.json $(PROMOTED_RECEIPT)
+	@echo "receipt promoted: $(PROMOTED_RECEIPT)"
+
+# The authoritative gate. The prerequisites run in sequence, so the receipt
+# never races the compilation (R03).
+check: lint
+	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory receipt
 	@echo "QUALIFICATION: PASS"
 
 clean:

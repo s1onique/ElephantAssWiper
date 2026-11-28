@@ -35,7 +35,8 @@
           {
             "name": "postgres"
           }
-        ]
+        ],
+        "volumes": []
       },
       "status": {
         "phase": "Running",
@@ -80,7 +81,8 @@
           {
             "name": "postgres"
           }
-        ]
+        ],
+        "volumes": []
       },
       "status": {
         "phase": "Running",

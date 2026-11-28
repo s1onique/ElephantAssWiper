@@ -67,6 +67,28 @@ is not finished.
 3. Add the domain-level witness to `tests/unit/main.nim`.
 4. Rerun `make check`.
 
+## The qualification
+
+The qualification has ONE authority. The production rules live in
+`src/eaw/qualification/`; the receipt generator and the negative controls
+both import them. A second implementation of the qualification rules is a
+defect, not a convenience.
+
+The receipt generator owns the complete sequence: it freezes the
+qualification inputs, builds every executable from them, records the
+executable identities, executes every mandatory suite, validates the actual
+execution records, rechecks the subject and the executable identities, and
+only then publishes the receipt.
+
+An ordinary `make check` writes the receipt into the ignored
+`build/evidence/` directory. The committed evidence is never overwritten by
+an ordinary run. Use `make promote-receipt` to publish it deliberately.
+
+The subject identity is the SHA-256 content digest of the complete tracked
+qualification subject, derived from the Git manifest. It covers every
+tracked input, including the JSON fixtures, and it does not depend on the
+checkout location.
+
 ## Changing the output schema
 
 The machine-readable output carries a `schema_version`. A change that breaks

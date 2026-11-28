@@ -22,7 +22,7 @@
       "status": {
         "instances": 3,
         "readyInstances": 3,
-        "phase": "Cluster in healthy state",
+        "phase": "Creating a new replica",
         "phaseReason": "",
         "observedGeneration": 1,
         "currentPrimary": "elephant-1"

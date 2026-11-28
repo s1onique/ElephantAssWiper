@@ -35,6 +35,14 @@
           {
             "name": "postgres"
           }
+        ],
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "elephant-1"
+            }
+          }
         ]
       },
       "status": {
@@ -80,6 +88,14 @@
           {
             "name": "postgres"
           }
+        ],
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "elephant-2"
+            }
+          }
         ]
       },
       "status": {
@@ -124,6 +140,14 @@
         "containers": [
           {
             "name": "postgres"
+          }
+        ],
+        "volumes": [
+          {
+            "name": "pgdata",
+            "persistentVolumeClaim": {
+              "claimName": "elephant-3"
+            }
           }
         ]
       },

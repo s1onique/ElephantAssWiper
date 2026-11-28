@@ -73,9 +73,12 @@ const
     # The foreign Pod is not owned by the Cluster, so it is not associated
     # with it. The Cluster therefore shows fewer instances than it desires,
     # which is a scaling transition rather than an ownership contradiction.
-    FixtureCase(name: "ownership-mismatch", lifecycle: "SCALING",
-      verdict: "transitioning", topology: "degraded",
-      replication: "unknown", evidenceComplete: true),
+    # A foreign Pod is not owned by the Cluster. The resulting count
+    # mismatch is NOT an active scale operation: the first fact does not
+    # establish the second. The topology is unknown, not scaling (R08).
+    FixtureCase(name: "ownership-mismatch", lifecycle: "UNKNOWN",
+      verdict: "unknown", topology: "unknown",
+      replication: "unknown", evidenceComplete: false),
     FixtureCase(name: "duplicate-pod-name", lifecycle: "UNKNOWN",
       verdict: "unknown", topology: "degraded",
       replication: "unknown", evidenceComplete: true),
@@ -91,7 +94,9 @@ proc runFixtureContracts*(): int =
   ## Executes the fixture-driven classification witnesses.
   let harness = newHarness("integration")
   for scenario in Cases:
-    harness.setCase("fixture-" & scenario.name)
+    # The fixture-driven witnesses run under their OWN case identity, so
+    # that the execution identity of a scenario is unique (R04).
+    harness.setCase("fixture-scenarios-" & scenario.name)
     let (ok, collection, err) = loadFixture(fixturesRoot() / scenario.name)
     harness.check("T29", "the " & scenario.name & " fixture loads offline", ok, err)
     if not ok:
@@ -100,10 +105,12 @@ proc runFixtureContracts*(): int =
       contextName: "", allNamespaces: false)
     let outcome = runInspect(request, collection)
     if outcome.assessments.len != 1:
+      harness.setCase("cnpg-mapping-" & scenario.name)
       harness.check("T22", "the " & scenario.name & " fixture yields one assessment",
         false, "got " & $outcome.assessments.len)
       continue
     let assessment = outcome.assessments[0]
+    harness.setCase("cnpg-mapping-" & scenario.name)
     harness.checkEqual("T22", "the " & scenario.name & " fixture lifecycle",
       $assessment.lifecycle, scenario.lifecycle)
     harness.checkEqual("T22", "the " & scenario.name & " fixture verdict",
@@ -114,6 +121,7 @@ proc runFixtureContracts*(): int =
       assessment.replicationStatus.healthName, scenario.replication)
     harness.checkEqual("T22", "the " & scenario.name & " fixture evidence completeness",
       assessment.evidenceComplete, scenario.evidenceComplete)
+    harness.setCase("telemetry-absence-" & scenario.name)
     harness.check("T25", "the " & scenario.name & " fixture is never healthy overall",
       assessment.verdict != avHealthy)
     harness.check("T25", "the " & scenario.name & " fixture archive status is unknown",

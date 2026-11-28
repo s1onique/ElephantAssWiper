@@ -51,6 +51,9 @@ type
       ## The bootstrap state could not be determined (F05).
     updating*: bool
     scaling*: bool
+    topologyMismatch*: bool
+      ## The observed instance count differs from the desired count. This is
+      ## a fact, not an operation (R08).
     transitioning*: bool
     maintenance*: bool
     hibernated*: bool
@@ -59,6 +62,11 @@ type
       ## At least one instance is being deleted (F07, C18).
     fencingUnknown*: bool
       ## The fencing evidence could not be determined (F07, C16).
+    leaseConflict*: bool
+      ## The primary Lease evidence contradicts itself or the observed
+      ## primary (R09).
+    leaseHolderMismatch*: bool
+      ## The Lease holder is not the observed primary (R09).
     allReady*: bool
     anyNotReady*: bool
     desiredInstances*: int
@@ -163,6 +171,20 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
      cluster.fencingEvidence.state == esUnknown:
     evidence.fencingUnknown = true
 
+  # Primary Lease authority (R09). The Lease is reconciled with the
+  # observed primary. A conflicting holder, a duplicate candidate or a
+  # holder that names another instance is contradictory evidence: it never
+  # yields a healthy topology.
+  if cluster.leaseEvidence.state == esConflicting:
+    evidence.leaseConflict = true
+  if cluster.lease.holderConflicts:
+    evidence.leaseConflict = true
+  if cluster.lease.duplicateCandidates > 1:
+    evidence.leaseConflict = true
+  if cluster.lease.holder.isKnown and evidence.currentPrimary.len > 0 and
+     cluster.lease.holder.value != evidence.currentPrimary:
+    evidence.leaseHolderMismatch = true
+
   # Divergence is reported by the operator from CNPG 1.31 onwards.
   if cluster.divergedInstances.len > 0:
     evidence.diverged = true
@@ -183,9 +205,19 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
   evidence.anyNotReady = notReady or readinessUnknown
 
   # Desired vs observed topology.
+  #
+  # A cardinality mismatch is a FACT, not an operation. The operator may be
+  # scaling, or the topology may be degraded, or a foreign Pod may have
+  # been removed. Only the operator's own phase establishes an active
+  # scale operation (R08).
   if evidence.desiredInstances > 0 and
      evidence.observedInstances != evidence.desiredInstances:
-    evidence.scaling = true
+    evidence.topologyMismatch = true
+    # An active scale operation is only claimed when the operator itself
+    # reports the creating-replica phase. A mismatch alone is never a
+    # scale operation (R08).
+    if phaseText == PhasesCreatingReplica:
+      evidence.scaling = true
 
   # A missing or unavailable primary identity is never a healthy reading.
   if cluster.currentPrimary.state != esObserved:
@@ -232,8 +264,20 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
     evidence.transitioning = true
   of PhasesFailover:
     evidence.transitioning = true
-  of PhasesFirstPrimary, PhasesCreatingReplica, PhasesWaitingForInstances:
+  of PhasesFirstPrimary, PhasesWaitingForInstances:
     evidence.bootstrapping = true
+  of PhasesCreatingReplica:
+    # The operator is creating a replica. That is a scale operation when
+    # the topology is short of the desired count, and a bootstrap when the
+    # instance is being joined (R08).
+    if evidence.bootstrapping:
+      # An explicit bootstrap signal (an active init container, a pending
+      # annotation) is stronger evidence than the phase alone.
+      discard
+    elif evidence.topologyMismatch:
+      evidence.scaling = true
+    else:
+      evidence.bootstrapping = true
   of PhasesUpgrade, PhasesMajorUpgrade, PhasesOnlineUpgrading, PhasesUpgradeDelayed:
     evidence.updating = true
   of PhasesApplyingConfiguration:
@@ -269,6 +313,15 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
     elif evidence.fencingUnknown:
       # The fencing state could not be determined (F07, C16).
       clUnknown
+    elif evidence.leaseConflict:
+      # The primary Lease evidence contradicts itself (R09).
+      clUnknown
+    elif evidence.leaseHolderMismatch:
+      # The Lease holder is not the observed primary (R09).
+      clUnknown
+    elif evidence.bootstrapUnknown:
+      # The bootstrap state could not be determined (F05, R09).
+      clUnknown
     elif not evidence.phaseRecognized:
       clUnknown
     elif evidence.transitioning:
@@ -279,6 +332,11 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
       clUpdating
     elif evidence.scaling:
       clScaling
+    elif evidence.topologyMismatch:
+      # The observed topology does not match the desired topology and the
+      # operator reports no active operation. That is an incomplete
+      # observation, never a healthy topology (R08).
+      clUnknown
     elif evidence.maintenance:
       clMaintenance
     elif phaseText == PhasesHealthy and not evidence.anyNotReady and

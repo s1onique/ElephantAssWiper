@@ -43,13 +43,29 @@ proc setCase*(harness: Harness, caseId: string) =
   ## Sets the stable identity of the current test case.
   harness.caseId = caseId
 
+proc assertionCount*(harness: Harness, witnessId: string): int =
+  ## The ordinal of the next assertion of a witness inside its case.
+  ##
+  ## The count restarts for every case, so the assertion identity is
+  ## unique for the (witness, case) pair (R04).
+  var count = 0
+  for witness in harness.witnesses:
+    if witness.id == witnessId and witness.caseId == harness.caseId:
+      inc count
+  count
+
 proc check*(harness: Harness, witnessId: string, description: string,
             condition: bool, detail = "") =
   ## Records the outcome of a single witness.
+  ##
+  ## The assertion identity is unique within the suite: it is derived from
+  ## the witness identity and the case identity, not from a running count.
+  ## Two harnesses of the same suite therefore never produce the same
+  ## assertion identity (R04).
   harness.witnesses.add(Witness(id: witnessId, description: description,
     outcome: (if condition: woPassed else: woFailed),
     detail: detail, caseId: harness.caseId,
-    assertionIndex: harness.witnesses.len))
+    assertionIndex: harness.assertionCount(witnessId)))
 
 proc checkEqual*(harness: Harness, witnessId: string, description: string,
                  actual, expected: string) =
@@ -80,8 +96,14 @@ proc recordNode*(harness: Harness, witness: Witness): JsonNode =
   node["description"] = %witness.description
   node["assertions_executed"] = %1
   node["assertions_failed"] = %(if witness.outcome == woFailed: 1 else: 0)
-  node["assertion_id"] = %(witness.id & "#" & $witness.assertionIndex)
-  if witness.detail.len > 0:
+  # The assertion identity binds the witness, the case and the ordinal.
+  # It is unique within the suite (R04).
+  node["assertion_id"] = %(witness.id & "/" & witness.caseId & "#" &
+    $witness.assertionIndex)
+  # The detail is the explanation of a FAILURE. A passing assertion never
+  # carries one, so a reader cannot mistake a passing assertion for a
+  # failing one (Addendum A2).
+  if witness.outcome == woFailed and witness.detail.len > 0:
     node["detail"] = %witness.detail
   node
 

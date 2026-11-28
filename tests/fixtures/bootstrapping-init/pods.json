@@ -35,7 +35,8 @@
           {
             "name": "postgres"
           }
-        ]
+        ],
+        "volumes": []
       },
       "status": {
         "phase": "Running",
@@ -72,7 +73,10 @@
             "uid": "uid-cluster-elephant",
             "controller": true
           }
-        ]
+        ],
+        "annotations": {
+          "cnpg.io/bootstrapPending": "true"
+        }
       },
       "spec": {
         "nodeName": "node-2",
@@ -83,9 +87,10 @@
         ],
         "initContainers": [
           {
-            "name": "bootstrap"
+            "name": "bootstrap-instance"
           }
-        ]
+        ],
+        "volumes": []
       },
       "status": {
         "phase": "Running",
@@ -93,6 +98,14 @@
           {
             "type": "Ready",
             "status": "False"
+          }
+        ],
+        "initContainerStatuses": [
+          {
+            "name": "bootstrap-instance",
+            "state": {
+              "running": {}
+            }
           }
         ]
       }

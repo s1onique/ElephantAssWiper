@@ -55,6 +55,26 @@ proc emitBytes(count: int, toStderr: bool) =
       stdout.flushFile()
     written += remaining
 
+proc emitBothStreams(count: int) =
+  ## Writes to BOTH streams, interleaved, so that both streams carry data at
+  ## the same time.
+  ##
+  ## The interleaving matters: a helper that writes one stream completely
+  ## first would let the runner observe the first overflow before the
+  ## second stream carries anything (R07).
+  let chunk = "eaw-dual-stream-boundary-0123456789"
+  var written = 0
+  while written < count:
+    var remaining = count - written
+    if remaining > chunk.len:
+      remaining = chunk.len
+    let piece = chunk[0 ..< remaining]
+    stdout.write(piece)
+    stdout.flushFile()
+    stderr.write(piece)
+    stderr.flushFile()
+    written += remaining
+
 proc sleepMillis(millis: int) =
   ## Sleeps for a bounded period.
   when defined(posix):
@@ -90,6 +110,12 @@ proc main(): int =
   of "output-overflow":
     emitBytes(count, false)
     writeReport(mode, "wrote " & $count & " bytes to stdout")
+    0
+  of "dual-output":
+    # Writes to BOTH streams at the same time, so that the simultaneous
+    # stdout and stderr bound is exercised (R07).
+    emitBothStreams(count)
+    writeReport(mode, "wrote " & $count & " bytes to each stream")
     0
   of "stderr-overflow":
     emitBytes(count, true)
