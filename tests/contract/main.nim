@@ -7,6 +7,7 @@
 import std/[os, strutils, json]
 
 import ../../src/eaw/cli
+import ../../src/eaw/collection
 import ../../src/eaw/adapters/process_runner
 import ../support/harness
 

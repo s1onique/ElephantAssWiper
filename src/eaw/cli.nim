@@ -10,23 +10,20 @@ import ./domain/observation
 import ./domain/lifecycle
 import ./domain/assessment
 import ./domain/normalization
+import ./domain/telemetry
+import ./domain/telemetry_assessment
+import ./cli_diagnostic
+import ./collection
 import ./engine/inspect
 import ./adapters/kubernetes
 import ./adapters/fixtures
+import ./adapters/metrics_fixture
 
 const
   Version* = "0.1.0-dev"
   SchemaVersion* = "eaw.observation/v2"
 
 type
-  ExitCode* = enum
-    ecSuccess = 0
-    ecInternalError = 1
-    ecInvalidArguments = 2
-    ecNotFound = 3
-    ecObservationIncomplete = 4
-    ecUnsupported = 5
-
   OutputFormat* = enum
     ofHuman
     ofJson
@@ -39,9 +36,26 @@ type
     clusterName*: string
     allNamespaces*: bool
     fixturePath*: string
+    telemetryPath*: string
+      ## The directory of an offline telemetry fixture. When it is empty, no
+      ## PostgreSQL telemetry is collected.
     output*: OutputFormat
     helpRequested*: bool
     versionRequested*: bool
+
+  TelemetryRequest* = object
+    ## Everything the engine needs to collect the PostgreSQL telemetry.
+    fixtureDirectory*: string
+      ## The offline telemetry fixture directory.
+    httpEndpoint*: string
+      ## The explicitly configured HTTP endpoint of one instance exporter.
+    instanceName*: string
+      ## The CNPG instance name that the endpoint belongs to.
+    podUid*: string
+      ## The Pod UID that the endpoint belongs to.
+    requestTimeoutMs*: int
+    connectTimeoutMs*: int
+    maxBodyBytes*: int
 
 proc usage*(): string =
   ## The human readable usage text.
@@ -61,6 +75,7 @@ Options:
   -n, --namespace NAME            Namespace to search in
   -c, --context NAME              Kubernetes context to use
       --fixture PATH              Read the observation from an offline fixture
+      --telemetry PATH            Read the PostgreSQL telemetry from a fixture
       --output FORMAT             Output format: human (default) or json
 
 Exit codes:
@@ -104,6 +119,11 @@ proc parseArgs*(argv: seq[string]): (bool, ParsedArgs) =
       if i >= argv.len:
         return (false, parsed)
       parsed.fixturePath = argv[i]
+    of "--telemetry":
+      i += 1
+      if i >= argv.len:
+        return (false, parsed)
+      parsed.telemetryPath = argv[i]
     of "--output":
       i += 1
       if i >= argv.len:
@@ -184,6 +204,27 @@ proc clusterJson*(assessment: ClusterAssessment): JsonNode =
     warnings.add(%warning)
   result["warnings"] = warnings
 
+proc diagnosticJson*(assessment: DiagnosticAssessment): JsonNode =
+  ## Serialises one diagnostic assessment.
+  result = newJObject()
+  result["cluster_uid"] = %assessment.clusterUid
+  result["telemetry_complete"] = %assessment.telemetryComplete
+  result["replication_status"] = %assessment.replicationStatus.healthName
+  result["archive_status"] = %assessment.archiveStatus.healthName
+  result["wal_storage_status"] = %assessment.walStorageStatus.healthName
+  result["recoverability_status"] = %assessment.recoverabilityStatus.healthName
+  var findings = newJArray()
+  for finding in assessment.findings:
+    var node = newJObject()
+    node["finding"] = %($finding.finding)
+    node["severity"] = %($finding.severity)
+    node["instance"] = %finding.instance
+    node["subject"] = %finding.subject
+    node["detail"] = %finding.detail
+    node["value"] = %finding.value
+    findings.add(node)
+  result["findings"] = findings
+
 proc renderJson*(assessments: seq[ClusterAssessment],
                  warnings: seq[string],
                  errors: seq[string]): string =
@@ -257,112 +298,6 @@ proc renderHuman*(assessments: seq[ClusterAssessment],
     lines.add("")
   lines.join("\n")
 
-proc nowTimestamp*(): string =
-  ## The current UTC time in RFC3339 form.
-  ##
-  ## The domain never reads a clock. The timestamp is captured here, at the
-  ## boundary of the observation, so that a live observation always carries
-  ## its acquisition time (C22).
-  utc(now()).format("yyyy-MM-dd'T'HH:mm:ss'Z'")
-
-proc collectLive*(request: InspectRequest):
-                (bool, ClusterCollection, string, ExitCode) =
-  ## Collects a live observation using the bounded kubectl adapter.
-  ##
-  ## Permission denied, a transport failure, a malformed response and an
-  ## unsupported API are never interpreted as an empty collection.
-  ##
-  ## The namespace scope is applied consistently to every supporting
-  ## collection: ``-A`` spans every namespace, an explicit namespace
-  ## restricts it and the default resolves to the context namespace. The
-  ## scope is never silently expanded (F03, C07, C08).
-  var config: KubectlConfig
-  config.contextName = request.contextName
-  config.namespace = request.namespace
-  config.allNamespaces = request.allNamespaces
-  let adapter = newKubernetesAdapter(config)
-
-  let (clusterOutcome, clusterNodes) = adapter.listClusters()
-  case clusterOutcome
-  of coObserved:
-    discard
-  of coForbidden:
-    return (false, ClusterCollection(),
-      "access to CNPG clusters was forbidden by the API server",
-      ecObservationIncomplete)
-  of coUnsupported:
-    # An unsupported API preserves the documented exit code 5 (F11, C23).
-    return (false, ClusterCollection(),
-      "the CNPG cluster API is not available in this cluster",
-      ecUnsupported)
-  of coDeadlineExceeded:
-    return (false, ClusterCollection(),
-      "the collection deadline was exceeded", ecObservationIncomplete)
-  of coInvalidJson:
-    return (false, ClusterCollection(),
-      "the API server returned a malformed response", ecObservationIncomplete)
-  of coUnavailable:
-    return (false, ClusterCollection(),
-      "the Kubernetes API server could not be reached", ecObservationIncomplete)
-  else:
-    return (false, ClusterCollection(),
-      "the CNPG clusters could not be collected", ecObservationIncomplete)
-
-  var collection: ClusterCollection
-  collection.source = skKubernetes
-  collection.contextName = request.contextName
-  collection.observedAt = nowTimestamp()
-
-  var resources: CollectedResources
-  resources.clusters = clusterNodes
-  var collections: seq[ResourceCollection] = @[]
-  collections.add(ResourceCollection(resource: "clusters",
-    state: esObserved, items: clusterNodes.len))
-
-  let (podOutcome, podNodes) = adapter.listNamespaced("pods")
-  resources.pods = podNodes
-  collections.add(ResourceCollection(resource: "pods",
-    state: adapter.evidenceState(podOutcome), items: podNodes.len,
-    detail: adapter.outcomeDetail(podOutcome, "pods")))
-
-  let (pvcOutcome, pvcNodes) =
-    adapter.listNamespaced("persistentvolumeclaims")
-  resources.pvcs = pvcNodes
-  collections.add(ResourceCollection(resource: "persistentvolumeclaims",
-    state: adapter.evidenceState(pvcOutcome), items: pvcNodes.len,
-    detail: adapter.outcomeDetail(pvcOutcome, "persistent volume claims")))
-
-  let (jobOutcome, jobNodes) = adapter.listNamespaced("jobs")
-  resources.jobs = jobNodes
-  collections.add(ResourceCollection(resource: "jobs",
-    state: adapter.evidenceState(jobOutcome), items: jobNodes.len,
-    detail: adapter.outcomeDetail(jobOutcome, "jobs")))
-
-  let (leaseOutcome, leaseNodes) = adapter.listNamespaced("leases")
-  resources.leases = leaseNodes
-  collections.add(ResourceCollection(resource: "leases",
-    state: adapter.evidenceState(leaseOutcome), items: leaseNodes.len,
-    detail: adapter.outcomeDetail(leaseOutcome, "leases")))
-
-  collection.collections = collections
-
-  var target: ObservationTarget
-  target.namespace = request.namespace
-  target.allNamespaces = request.allNamespaces
-  let normalized = normalizeObservation(resources, target)
-  for cluster in normalized:
-    var observed = cluster
-    observed.collections = collections
-    collection.clusters.add(observed)
-
-  # A supporting collection that failed is a warning with an authority, not
-  # an empty collection. It is preserved in the typed outcome above.
-  for entry in collections:
-    if entry.state != esObserved:
-      collection.warnings.add("the " & entry.resource & " collection is " &
-        $entry.state & ": " & entry.detail)
-  (true, collection, "", ecSuccess)
-
 proc runList*(parsed: ParsedArgs): int =
   ## Implements ``eaw list``.
   var request: InspectRequest
@@ -433,10 +368,35 @@ proc runInspect*(parsed: ParsedArgs): int =
     collection = loaded
 
   let outcome = runInspect(request, collection)
+
+  # The PostgreSQL telemetry. It is OPTIONAL: without it, the assessment
+  # reports the PostgreSQL dimensions as unknown, exactly as M0 did.
+  var diagnostics: seq[DiagnosticAssessment] = @[]
+  if parsed.telemetryPath.len > 0:
+    for cluster in collection.clusters:
+      if parsed.clusterName.len > 0 and
+         cluster.identity.name != parsed.clusterName:
+        continue
+      let (ok, telemetry, err) = loadTelemetryFixture(parsed.telemetryPath,
+        cluster.identity.clusterUid, collection.observedAt,
+        "collection-" & cluster.identity.clusterUid)
+      if not ok:
+        stderr.writeLine("eaw: " & err)
+        return int(ecInvalidArguments)
+      diagnostics.add(assessTelemetry(cluster, telemetry))
+      for problem in telemetry.collectionErrors:
+        stderr.writeLine("eaw: " & problem)
+
   if parsed.output == ofJson:
-    stdout.writeLine(renderJson(outcome.assessments, outcome.warnings, outcome.errors))
+    stdout.writeLine(renderJson(outcome.assessments, outcome.warnings,
+      outcome.errors))
+    for diagnostic in diagnostics:
+      stdout.writeLine(diagnosticJson(diagnostic))
   else:
-    stdout.writeLine(renderHuman(outcome.assessments, outcome.warnings, outcome.errors))
+    stdout.writeLine(renderHuman(outcome.assessments, outcome.warnings,
+      outcome.errors))
+    for diagnostic in diagnostics:
+      stdout.writeLine(renderDiagnosticHuman(diagnostic))
   for warning in outcome.warnings:
     stderr.writeLine("eaw: " & warning)
   for err in outcome.errors:

@@ -22,8 +22,8 @@ EVIDENCE_DIR := $(CURDIR)/build/evidence
 PROMOTED_RECEIPT := $(CURDIR)/.factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
-        test-qualification helper watchdog probe lint receipt check clean \
-        promote-receipt
+        test-telemetry test-qualification helper watchdog probe lint receipt \
+        check clean promote-receipt
 
 all: build
 
@@ -31,7 +31,7 @@ build:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/build
 	$(NIM) c -d:release --hints:off --nimcache:$(NIMCACHE_DIR)/build --out:$(BIN_DIR)/eaw $(SRC_DIR)/eaw.nim
 
-test: helper test-unit test-integration test-contract test-process test-qualification
+test: helper test-unit test-integration test-contract test-process test-telemetry test-qualification
 
 test-unit:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/unit
@@ -68,6 +68,12 @@ probe:
 test-process: helper watchdog probe
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/test_process $(TESTS_DIR)/process/main.nim
+
+# The M1 functional qualification. It exercises the Prometheus exposition
+# parser, the metrics acquisition and the diagnostic assessment.
+test-telemetry:
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/telemetry
+	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/telemetry --out:$(BIN_DIR)/test_telemetry $(TESTS_DIR)/telemetry/main.nim
 
 # The qualification negative controls execute against isolated temporary
 # subjects. They never modify the production tree (F09).

@@ -1,0 +1,12 @@
+{
+  "description": "A primary that holds a LOGICAL replication slot. The logical slot belongs to a subscriber, not to a CNPG replica, so it must never be attributed to one.",
+  "observedAt": "2026-01-01T00:00:00Z",
+  "archiveBackend": "ARCHIVE_DISABLED",
+  "instances": [
+    {
+      "instance": "elephant-1",
+      "file": "elephant-1.prom",
+      "podUid": "uid-pod-elephant-1"
+    }
+  ]
+}

@@ -31,10 +31,11 @@ import ../src/eaw/qualification/subject
 import ../src/eaw/qualification/validation
 
 const
-  SuiteNames* = ["unit", "integration", "contract", "process", "qualification"]
+  SuiteNames* = ["unit", "integration", "contract", "process", "telemetry",
+                  "qualification"]
     ## Every mandatory suite.
   SuiteBinaries* = ["test_unit", "test_integration", "test_contract",
-                     "test_process", "test_qualification"]
+                     "test_process", "test_telemetry", "test_qualification"]
     ## The executable of every mandatory suite.
   SuiteDeadlineMs* = 120000
     ## The bounded lifetime of one suite execution.
@@ -98,6 +99,7 @@ proc suiteEntryPoint(entry: string): string =
   of "test_integration": "tests/integration/all.nim"
   of "test_contract": "tests/contract/all.nim"
   of "test_process": "tests/process/main.nim"
+  of "test_telemetry": "tests/telemetry/main.nim"
   of "test_qualification": "tests/qualification/main.nim"
   else: ""
 

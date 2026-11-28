@@ -1,0 +1,12 @@
+{
+  "description": "A primary whose archiver keeps failing while every replica is caught up. The archive backlog grows and the WAL occupancy rises.",
+  "observedAt": "2026-01-01T00:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "elephant-1",
+      "file": "elephant-1.prom",
+      "podUid": "uid-pod-elephant-1"
+    }
+  ]
+}

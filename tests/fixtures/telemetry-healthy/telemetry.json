@@ -1,0 +1,17 @@
+{
+  "description": "A healthy three instance cluster with complete, available telemetry. Every replica is caught up, the archive is progressing and no slot retains WAL.",
+  "observedAt": "2026-01-01T00:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "elephant-1",
+      "file": "elephant-1.prom",
+      "podUid": "uid-pod-elephant-1"
+    },
+    {
+      "instance": "elephant-2",
+      "file": "elephant-2.prom",
+      "podUid": "uid-pod-elephant-2"
+    }
+  ]
+}

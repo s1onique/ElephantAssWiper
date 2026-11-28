@@ -1,0 +1,22 @@
+{
+  "description": "Three instances: a healthy primary, a replica with a small replay lag and an inactive physical slot that retains 48 GiB of WAL. The archive is progressing.",
+  "observedAt": "2026-01-01T00:00:00Z",
+  "archiveBackend": "ARCHIVE_DISABLED",
+  "instances": [
+    {
+      "instance": "elephant-1",
+      "file": "elephant-1.prom",
+      "podUid": "uid-pod-elephant-1"
+    },
+    {
+      "instance": "elephant-2",
+      "file": "elephant-2.prom",
+      "podUid": "uid-pod-elephant-2"
+    },
+    {
+      "instance": "elephant-3",
+      "file": "elephant-3.prom",
+      "podUid": "uid-pod-elephant-3"
+    }
+  ]
+}
