@@ -19,7 +19,10 @@ TOOLS_DIR := tools
 NIMCACHE_DIR ?= $(CURDIR)/.nimcache
 
 EVIDENCE_DIR := $(CURDIR)/build/evidence
-PROMOTED_RECEIPT := $(CURDIR)/.factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json
+# The promotion target is EXPLICIT and NEVER points at a historical ACT.
+# An ordinary run must never overwrite the committed evidence of a
+# predecessor (R11, M1-F15).
+PROMOTED_RECEIPT ?= $(CURDIR)/.factory/evidence/ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01/amendment-b/06-qualification-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
         test-telemetry test-qualification helper watchdog probe lint receipt \

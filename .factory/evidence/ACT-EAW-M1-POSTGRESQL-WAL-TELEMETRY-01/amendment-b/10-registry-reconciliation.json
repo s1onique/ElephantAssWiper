@@ -3,6 +3,7 @@
   "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
   "amendment": "B",
   "addendum": "01",
+  "tested_head": "d0453923a8169282d38d83788d4fa0e64e926326",
   "entry_registry_entries": 190,
   "entry_unique_mandatory_obligations": 150,
   "entry_duplicate_registrations": 40,
