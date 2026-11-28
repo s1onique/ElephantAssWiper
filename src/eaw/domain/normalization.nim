@@ -13,6 +13,7 @@ import std/[json, strutils]
 import ./identity
 import ./observation
 import ./mapping
+import ./lease
 
 type
   CollectedResources* = object
@@ -208,18 +209,26 @@ proc leaseCandidates*(leaseNodes: seq[JsonNode], cluster: ClusterObservation):
     result.add leaseNode
 
 proc collectLease*(leaseNodes: seq[JsonNode],
-                   cluster: ClusterObservation): LeaseObservation =
+                   cluster: ClusterObservation;
+                   observedAtUnix: int64 = 0): LeaseObservation =
   ## Reconciles the primary Lease evidence of a Cluster.
   ##
-  ## The reconciliation is explicit (R09):
+  ## The reconciliation is explicit (R09, B05):
   ##
   ##  * the expected Lease name is the Cluster name;
   ##  * several candidate Leases are a conflict, not a "first match wins";
+  ##  * a single candidate with the WRONG name is NOT the primary Lease of
+  ##    this Cluster, and it never establishes a primary identity;
   ##  * the holder is compared with the observed primary;
-  ##  * the renew time and the lease duration determine the freshness.
+  ##  * the renew time and the lease duration determine the freshness, and
+  ##    the freshness is EVALUATED against the observation time.
   var observation: LeaseObservation
   observation.present = ObservedBool(state: esUnobserved,
     detail: "no primary Lease was observed")
+  observation.expired = ObservedBool(state: esUnobserved,
+    detail: "the Lease freshness was not evaluated")
+  observation.nameMatchesCluster = ObservedBool(state: esUnobserved,
+    detail: "no candidate Lease was observed")
   let candidates = leaseCandidates(leaseNodes, cluster)
   observation.duplicateCandidates = candidates.len
 
@@ -234,10 +243,18 @@ proc collectLease*(leaseNodes: seq[JsonNode],
 
   var selected = expected
   if selected.len == 0:
-    # No Lease carries the expected name. Every candidate is reported, and
-    # the holder is conflicting evidence rather than a silent first match.
+    # No Lease carries the expected name. Since CNPG 1.30 the primary
+    # election uses a Lease named after the Cluster, so a Lease with
+    # another name is NOT the primary Lease of this Cluster. The candidate
+    # is reported as contradictory evidence, never as a silent first match
+    # (B05).
     selected = candidates
     observation.holderConflicts = candidates.len > 1
+    observation.nameMatchesCluster = ObservedBool(state: esObserved,
+      value: false)
+  else:
+    observation.nameMatchesCluster = ObservedBool(state: esObserved,
+      value: true)
 
   var holders: seq[string] = @[]
   for leaseNode in selected:
@@ -265,16 +282,45 @@ proc collectLease*(leaseNodes: seq[JsonNode],
       detail: "the Lease reports no renew time")
 
   let duration = selected[0].strField("spec", "leaseDurationSeconds")
+  var durationSeconds = 0
   if duration.len > 0:
     try:
+      durationSeconds = parseInt(duration)
       observation.leaseDurationSeconds = ObservedInt(state: esObserved,
-        value: parseInt(duration))
+        value: durationSeconds)
     except ValueError:
       observation.leaseDurationSeconds = ObservedInt(state: esInvalid,
         detail: "the Lease duration is not an integer")
   else:
     observation.leaseDurationSeconds = ObservedInt(state: esMissing,
       detail: "the Lease reports no duration")
+
+  # The freshness is EVALUATED, not merely recorded (B05).
+  #
+  # The observation time is an INPUT: the domain never reads a clock. An
+  # expired Lease does not establish a primary identity, so the expiry is
+  # carried into the lifecycle classification.
+  let renewText = selected[0].strField("spec", "renewTime")
+  let expiry = leaseExpiryUnix(renewText, durationSeconds)
+  if expiry > 0:
+    observation.expiresAt = Observed(state: esObserved,
+      value: $expiry)
+  else:
+    observation.expiresAt = Observed(state: esMissing,
+      detail: "the Lease expiry could not be computed")
+  let freshness = evaluateLeaseFreshness(renewText, durationSeconds,
+    observedAtUnix)
+  case freshness
+  of ltoFresh:
+    observation.expired = ObservedBool(state: esObserved, value: false)
+  of ltoExpired:
+    observation.expired = ObservedBool(state: esObserved, value: true)
+  of ltoMalformed:
+    observation.expired = ObservedBool(state: esInvalid,
+      detail: "the Lease timestamps are malformed")
+  of ltoUndetermined:
+    observation.expired = ObservedBool(state: esUnobserved,
+      detail: "the Lease freshness could not be determined")
 
   observation
 
@@ -314,10 +360,14 @@ proc storageFor*(pvcNodes: seq[JsonNode], inst: InstanceObservation;
           namespace: inst.identity.podRef.namespace, name: claimName),
         instanceName: inst.identity.instanceName, role: "", volumeName: ""))
 
-proc normalizeObservation*(resources: CollectedResources,
-                           target: ObservationTarget): seq[ClusterObservation] =
+proc normalizeObservation*(resources: CollectedResources;
+                           target: ObservationTarget;
+                           observedAtUnix: int64 = 0): seq[ClusterObservation] =
   ## Normalizes collected resources into cluster observations.
   ##
+  ## The observation time is an INPUT. The domain never reads a clock: the
+  ## Lease freshness is evaluated against the time that the collector
+  ## recorded (B05).
   ## This is the single production association path. Both the live adapter
   ## and the fixture adapter call it, so the two never drift apart (F03,
   ## C24).
@@ -396,7 +446,7 @@ proc normalizeObservation*(resources: CollectedResources,
     # The primary Lease is reconciled explicitly. A conflicting holder, a
     # duplicate candidate and an unexpected Lease name are recorded, not
     # hidden (R09).
-    observation.lease = collectLease(scopedLeases, cluster)
+    observation.lease = collectLease(scopedLeases, cluster, observedAtUnix)
     if observation.lease.holderConflicts:
       observation.leaseEvidence = Evidence(state: esConflicting,
         detail: "the primary Lease candidates disagree about the holder")
@@ -406,5 +456,19 @@ proc normalizeObservation*(resources: CollectedResources,
       observation.leasePresent = observation.lease.present
       observation.leaseHolder = observation.lease.holder
       observation.leaseEvidence = Evidence(state: esObserved)
+    # A Lease whose name is not the name of the Cluster is not the primary
+    # Lease of this Cluster (B05).
+    if observation.lease.nameMatchesCluster.isKnown and
+       not observation.lease.nameMatchesCluster.value:
+      observation.leaseEvidence = Evidence(state: esConflicting,
+        detail: "the primary Lease does not carry the name of the cluster")
+      observation.leaseHolder = Observed(state: esConflicting,
+        detail: "the primary Lease does not carry the name of the cluster")
+    # An EXPIRED Lease does not establish a primary identity (B05).
+    if observation.lease.expired.isKnown and observation.lease.expired.value:
+      observation.leaseEvidence = Evidence(state: esConflicting,
+        detail: "the primary Lease was expired at the observation time")
+      observation.leaseHolder = Observed(state: esConflicting,
+        detail: "the primary Lease was expired at the observation time")
 
     result.add(observation)

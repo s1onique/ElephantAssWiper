@@ -67,8 +67,12 @@ const
     FixtureCase(name: "unknown-phase", lifecycle: "UNKNOWN",
       verdict: "unknown", topology: "unknown",
       replication: "unknown", evidenceComplete: true),
+    # The conflicting role evidence makes the lifecycle unknown. The
+    # topology health CONSUMES the lifecycle facts, so the topology is
+    # unknown as well: a healthy topology must not imply that the primary
+    # identity is established when the evidence contradicts it (B06).
     FixtureCase(name: "conflicting-role", lifecycle: "UNKNOWN",
-      verdict: "unknown", topology: "healthy",
+      verdict: "unknown", topology: "unknown",
       replication: "unknown", evidenceComplete: true),
     # The foreign Pod is not owned by the Cluster, so it is not associated
     # with it. The Cluster therefore shows fewer instances than it desires,
@@ -79,8 +83,11 @@ const
     FixtureCase(name: "ownership-mismatch", lifecycle: "UNKNOWN",
       verdict: "unknown", topology: "unknown",
       replication: "unknown", evidenceComplete: false),
+    # Two observations of the same instance name are an identity conflict.
+    # The lifecycle is unknown, and the topology health consumes that fact
+    # (B06).
     FixtureCase(name: "duplicate-pod-name", lifecycle: "UNKNOWN",
-      verdict: "unknown", topology: "degraded",
+      verdict: "unknown", topology: "unknown",
       replication: "unknown", evidenceComplete: true),
     FixtureCase(name: "diverged", lifecycle: "DEGRADED",
       verdict: "degraded", topology: "healthy",

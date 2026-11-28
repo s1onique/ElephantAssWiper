@@ -18,3 +18,5 @@ export subjectDigest, subjectManifest, subjectFileCount, subjectDigestOf
 export validateRecords, evaluateCoverage, evaluateSuites
 export evaluateWitnessPlacement, checkSourceLength
 export RecordResult, CoverageResult, SuiteResult
+export SubjectAuthority, SubjectManifest, SubjectEntry
+export isGitRepository

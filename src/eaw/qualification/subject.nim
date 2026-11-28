@@ -32,12 +32,29 @@ type
     digest*: string
       ## The SHA-256 digest of the content.
 
+  SubjectAuthority* = enum
+    ## How the canonical subject was derived.
+    saGit
+      ## The subject was derived from the Git manifest. This is the only
+      ## authoritative mode (B04).
+    saFilesystem
+      ## The subject was derived from a filesystem walk, because the tree
+      ## carries no Git repository at all. This is the explicit, separate,
+      ## non-Git qualification mode (B04).
+    saUnavailable
+      ## The authority could not be established. The subject is NOT
+      ## authoritative, and the qualification must fail (B04).
+
   SubjectManifest* = object
     ## The complete, canonical qualification subject.
     entries*: seq[SubjectEntry]
       ## The tracked inputs, sorted by path.
     excluded*: seq[string]
       ## The documented exclusion rules, as repository-relative prefixes.
+    authority*: SubjectAuthority
+      ## How the subject was derived.
+    detail*: string
+      ## A short, sanitized explanation of a non-authoritative subject.
 
 const
   SubjectRoots* = ["src", "tests", "tools"]
@@ -122,22 +139,39 @@ proc walkSubject(root: string): seq[SubjectEntry] =
       result.add(SubjectEntry(path: relative, mode: modeOf(path),
         digest: sha256File(path)))
 
-proc gitLines(root: string, args: seq[string]): seq[string] =
+proc gitLines(root: string; args: seq[string]): (seq[string], bool) =
   ## Runs a read-only Git command and returns its output lines.
   ##
   ## Git is consulted through the bounded process runner, so a hanging Git
   ## cannot block the qualification. The argument vector is never a command
   ## string (PROC-01).
+  ##
+  ## The second result reports whether the command SUCCEEDED. A Git command
+  ## that fails is never treated as an empty result: an empty result and a
+  ## failed command are different facts (B04).
   let executable = findExe("git")
   if executable.len == 0:
-    return @[]
+    return (@[], false)
   let execution = runBoundedProcess(executable, args, 10000, 8 * 1024 * 1024,
     root)
   if execution.outcome != poCompleted:
-    return @[]
+    return (@[], false)
+  if execution.exitCode != 0:
+    return (@[], false)
+  var lines: seq[string] = @[]
   for line in execution.stdout.splitLines():
     if line.len > 0:
-      result.add(line)
+      lines.add(line)
+  (lines, true)
+
+proc isGitRepository*(root: string): bool =
+  ## True when the root carries a Git repository.
+  ##
+  ## The presence of the repository is checked BEFORE Git is consulted, so
+  ## that a tree without Git can be qualified in the explicit non-Git mode
+  ## while a tree WITH Git that cannot be consulted fails closed (B04).
+  let listing = root / ".git"
+  dirExists(listing) or fileExists(listing)
 
 proc gitManifest*(root: string): (seq[SubjectEntry], bool) =
   ## Reads the tracked subject from the Git index of a repository.
@@ -151,12 +185,20 @@ proc gitManifest*(root: string): (seq[SubjectEntry], bool) =
   let listing = root / ".git"
   if not dirExists(listing) and not fileExists(listing):
     return (@[], false)
-  let output = gitLines(root, @["ls-files", "--stage", "--cached"])
-  if output.len == 0:
+  # The NUL delimited output is used: a newline delimited listing cannot
+  # represent a path that contains a newline (B04).
+  let (output, ok) = gitLines(root, @["ls-files", "--stage", "-z"])
+  if not ok:
+    # The Git command FAILED. That is not an empty manifest: it is a
+    # failure of the authority, and the caller must not silently downgrade
+    # to a weaker, filesystem-derived subject (B04).
     return (@[], false)
+  if output.len == 0:
+    # The manifest is genuinely empty: the repository tracks no file at all.
+    return (@[], true)
   var entries: seq[SubjectEntry] = @[]
   for line in output:
-    # The format is "<mode> <sha> <stage>\t<path>".
+    # The format is "<mode> <sha> <stage>\t<path>", NUL delimited.
     let tab = line.find('\t')
     if tab < 0:
       continue
@@ -182,14 +224,38 @@ proc subjectManifest*(root: string): SubjectManifest =
   ##
   ## The manifest is sorted by the repository-relative path, so the identity
   ## is a pure function of the content (R02).
-  let (entries, ok) = gitManifest(root)
-  if ok and entries.len > 0:
-    result.entries = entries
+  ##
+  ## The authority is NEVER silently downgraded (B04):
+  ##
+  ##  * a Git checkout yields the Git manifest;
+  ##  * a tree WITHOUT Git yields the explicit non-Git filesystem mode;
+  ##  * a tree WITH Git that cannot be consulted yields NO authoritative
+  ##    subject at all, and the qualification fails.
+  if isGitRepository(root):
+    let (entries, ok) = gitManifest(root)
+    if ok:
+      result.entries = entries
+      result.authority = saGit
+    else:
+      # The Git authority exists but could not be acquired. The subject is
+      # NOT authoritative (B04).
+      result.entries = @[]
+      result.authority = saUnavailable
+      result.detail = "the Git manifest could not be acquired"
   else:
+    # The explicit, separate, non-Git qualification mode (B04).
     result.entries = walkSubject(root)
+    result.authority = saFilesystem
+    result.detail = "the tree carries no Git repository"
   result.entries.sort(proc(a, b: SubjectEntry): int = cmp(a.path, b.path))
   for rule in SubjectExclusions:
     result.excluded.add rule
+
+proc `$`*(authority: SubjectAuthority): string =
+  case authority
+  of saGit: "git"
+  of saFilesystem: "filesystem"
+  of saUnavailable: "unavailable"
 
 proc subjectDigestOf*(manifest: SubjectManifest): string =
   ## The SHA-256 content digest of a subject manifest.

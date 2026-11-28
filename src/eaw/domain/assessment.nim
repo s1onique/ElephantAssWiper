@@ -101,6 +101,17 @@ proc topologyHealth*(cluster: ClusterObservation): HealthStatus =
   ## During an active scale operation the topology is DEGRADED: the
   ## desired instances are not all present yet. That is a known, explained
   ## shortcoming, not an unknown observation (R08).
+  ##
+  ## The topology health CONSUMES the lifecycle facts. A contradictory
+  ## primary identity, a conflicting primary Lease, an expired Lease and an
+  ## unknown bootstrap state can never yield a healthy topology: a healthy
+  ## topology must not imply that the primary identity is established when
+  ## the evidence contradicts it (B06).
+  let lifecycle = classifyLifecycle(cluster)
+  if lifecycle == clUnknown:
+    # The lifecycle could not be established. The topology is therefore not
+    # healthy either: the two dimensions never contradict each other (B06).
+    return hsUnknown
   if not cluster.phase.isKnown:
     return hsUnknown
   if cluster.currentPrimary.state != esObserved:
@@ -117,6 +128,20 @@ proc topologyHealth*(cluster: ClusterObservation): HealthStatus =
   # trustworthy either (R08).
   if cluster.foreignPods.len > 0:
     return hsUnknown
+  # The primary identity must be established, not merely recorded (B06).
+  #
+  # A conflicting Lease, a Lease with the wrong name and an expired Lease
+  # all contradict the observed primary. None of them may yield a healthy
+  # topology.
+  if cluster.leaseEvidence.state == esConflicting:
+    return hsUnknown
+  if cluster.lease.holderConflicts or cluster.lease.duplicateCandidates > 1:
+    return hsUnknown
+  if cluster.lease.expired.isKnown and cluster.lease.expired.value:
+    return hsUnknown
+  if cluster.lease.nameMatchesCluster.isKnown and
+     not cluster.lease.nameMatchesCluster.value:
+    return hsUnknown
   var notReady = false
   for inst in cluster.instances:
     if not inst.ready.isKnown:
@@ -128,7 +153,7 @@ proc topologyHealth*(cluster: ClusterObservation): HealthStatus =
     # The topology is short of the desired count.
     if cluster.phase.value == PhasesHealthy:
       return hsDegraded
-    if classifyLifecycle(cluster) == clScaling:
+    if lifecycle == clScaling:
       # An active scale operation explains the shortfall, so the topology
       # is degraded rather than unknown (R08).
       return hsDegraded

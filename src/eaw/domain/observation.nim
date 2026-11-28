@@ -169,6 +169,19 @@ type
       ## The observed ``spec.leaseDurationSeconds``.
     expiresAt*: Observed
       ## The computed expiry, derived from the renew time and the duration.
+    expired*: ObservedBool
+      ## Whether the Lease was EXPIRED at the observation time (B05).
+      ##
+      ## The freshness is EVALUATED, not merely recorded. A Lease whose
+      ## renew time plus its duration lies before the observation time had
+      ## already expired, and an expired Lease does not establish a primary
+      ## identity.
+    nameMatchesCluster*: ObservedBool
+      ## Whether the Lease carries the name of the Cluster (B05).
+      ##
+      ## Since CNPG 1.30 the primary election uses a Lease named after the
+      ## Cluster. A Lease with another name is not the primary Lease of this
+      ## Cluster, even when it is the only candidate.
 
   ClusterCollection* = object
     ## A set of clusters observed in a single collection round.

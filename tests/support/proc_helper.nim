@@ -168,6 +168,14 @@ proc main(): int =
     stderr.flushFile()
     writeReport(mode, "exited with 3")
     3
+  of "exit-127":
+    # A VALID executable that deliberately exits with 127.
+    #
+    # 127 is the conventional "command not found" status, so a runner that
+    # infers a launch failure from the exit status alone would misreport
+    # this ordinary completion (B01).
+    writeReport(mode, "exited with 127")
+    127
   else:
     stderr.write("eaw-helper: unknown mode '" & mode & "'\n")
     stderr.flushFile()

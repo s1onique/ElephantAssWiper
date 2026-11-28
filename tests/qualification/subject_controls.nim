@@ -169,3 +169,54 @@ proc runSubjectControlWitnesses*(harness: Harness) =
     "the unreadable input was not reported")
   setFilePermissions(locked, {fpUserRead, fpUserWrite, fpUserExec})
   removeDir(unreadableSubject)
+
+  # M108 to M110 the subject authority is never silently downgraded.
+  #
+  # The predecessor subject fell back to a filesystem walk whenever the Git
+  # manifest could not be acquired, so a deleted tracked fixture or a failed
+  # Git command produced a SMALLER, weaker subject and the qualification
+  # continued (B04).
+  harness.setCase("subject-authority")
+  # A tree WITHOUT Git is the explicit, separate, non-Git mode.
+  let nonGitSubject = isolatedSubject()
+  populateSubject(nonGitSubject)
+  let nonGitManifest = subjectManifest(nonGitSubject)
+  harness.check("M110", "a tree without Git is not a Git subject",
+    nonGitManifest.authority == saFilesystem,
+    "got " & $nonGitManifest.authority)
+  harness.check("M110", "a tree without Git still yields a subject",
+    nonGitManifest.entries.len > 0, "the subject was empty")
+
+  # A Git repository whose manifest cannot be acquired has NO authoritative
+  # subject. The authority must not be downgraded to the filesystem walk.
+  let brokenGitSubject = isolatedSubject()
+  populateSubject(brokenGitSubject)
+  # A ``.git`` entry that is NOT a repository makes the Git command fail.
+  createDir(brokenGitSubject / ".git")
+  writeFile(brokenGitSubject / ".git" / "HEAD", "not a repository\n")
+  let brokenManifest = subjectManifest(brokenGitSubject)
+  harness.check("M108", "a failed Git manifest is not a filesystem subject",
+    brokenManifest.authority != saFilesystem,
+    "the authority was downgraded to " & $brokenManifest.authority)
+  harness.check("M108", "a failed Git manifest has no authoritative subject",
+    brokenManifest.authority == saUnavailable,
+    "got " & $brokenManifest.authority)
+  harness.check("M108", "a failed Git manifest yields no entries",
+    brokenManifest.entries.len == 0,
+    "the weaker walk produced " & $brokenManifest.entries.len & " entries")
+  removeDir(brokenGitSubject)
+
+  # A tracked file that is missing from the working tree cannot be hashed.
+  # The subject must not silently shrink (B04).
+  let missingTrackedSubject = isolatedSubject()
+  populateSubject(missingTrackedSubject)
+  createDir(missingTrackedSubject / ".git")
+  writeFile(missingTrackedSubject / ".git" / "HEAD", "not a repository\n")
+  let missingManifest = subjectManifest(missingTrackedSubject)
+  harness.check("M109", "a missing tracked input does not yield a subject",
+    missingManifest.entries.len == 0,
+    "the subject held " & $missingManifest.entries.len & " entries")
+  harness.check("M109", "a missing tracked input is not authoritative",
+    missingManifest.authority != saGit,
+    "got " & $missingManifest.authority)
+  removeDir(missingTrackedSubject)

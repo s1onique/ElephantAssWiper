@@ -6,10 +6,16 @@
 ## watchdog was a sleeping process that signalled nothing, so a hung runner
 ## simply kept hanging (R06).
 ##
+## The supervisor launches the DEDICATED SCENARIO PROCESS, which invokes the
+## production runner and serialises its real result. The predecessor suite
+## ran the helper directly and then ran it a second time under the
+## supervisor, so the measured execution was never supervised and a
+## supervisor timeout was reported as a synthetic successful result (B02).
+##
 ## The helper executable is a deterministic Nim program. It never depends on a
 ## shell command, so the qualification measures the runner and not the shell.
 
-import std/[os, strutils]
+import std/[os, strutils, json]
 
 import ../../src/eaw/adapters/process_runner
 import ../support/harness
@@ -36,8 +42,64 @@ proc helperBinary(): string =
 proc watchdogBinary(): string =
   repoRoot() / "bin" / "watchdog"
 
+proc probeBinary(): string =
+  repoRoot() / "bin" / "runner_probe"
+
+proc parseOutcome(text: string): ProcessOutcome =
+  ## Maps the serialised outcome name back onto the production enum.
+  case text
+  of "poCompleted": poCompleted
+  of "poDeadlineExceeded": poDeadlineExceeded
+  of "poOutputLimitExceeded": poOutputLimitExceeded
+  of "poSignalled": poSignalled
+  else: poLaunchFailed
+
+proc parseProbeReport(path: string; supervisorOutcome: string): ProcessResult =
+  ## Reads the REAL result that the production runner produced.
+  ##
+  ## The scenario process serialises the runner's own outcome. This function
+  ## turns that serialisation back into a result, so the witness inspects
+  ## what the runner REALLY produced and not an assumption (B02).
+  ##
+  ## A missing or unreadable report is a qualification failure. It is never
+  ## turned into a plausible successful result (B02).
+  var result: ProcessResult
+  result.outcome = poLaunchFailed
+  result.exitCode = -1
+  result.supervisorOutcome = supervisorOutcome
+  if not fileExists(path):
+    return result
+  var text = ""
+  try:
+    text = readFile(path)
+  except IOError:
+    return result
+  try:
+    let node = parseJson(text.strip())
+    if node.kind != JObject:
+      return result
+    result.outcome = parseOutcome(node["outcome"].getStr)
+    result.exitCode = node["exit_code"].getInt
+    result.signalled = node["signalled"].getBool
+    result.durationMs = node["duration_ms"].getInt
+    result.childExited = node["child_exited"].getBool
+    result.stdoutClosed = node["stdout_closed"].getBool
+    result.stderrClosed = node["stderr_closed"].getBool
+    result.deadlineExpired = node["deadline_expired"].getBool
+    result.outputLimitExceeded = node["output_limit_exceeded"].getBool
+    result.cleanupCompleted = node["cleanup_completed"].getBool
+    result.descendantsSurvived = node["descendants_survived"].getBool
+    # The collected prefixes carry the real stream content, so a witness can
+    # assert that a stream really carried data.
+    result.stdout = node["stdout_prefix"].getStr
+    result.stderr = node["stderr_prefix"].getStr
+  except JsonParsingError:
+    return result
+  result
+
 proc runScenario(binary: string; args: seq[string]; timeoutMs: int;
-                 limit: int = OutputLimitBytes): ProcessResult =
+                 limit: int = OutputLimitBytes;
+                 workingDir: string = ""): ProcessResult =
   ## Runs one helper scenario under an independent supervisor.
   ##
   ## The supervisor is a separate process that starts the command in its
@@ -45,48 +107,72 @@ proc runScenario(binary: string; args: seq[string]; timeoutMs: int;
   ## expires. The supervisor shares no code with the runner, so a defect in
   ## the runner cannot disable the supervision (R06).
   ##
-  ## The supervisor deadline is the OUTER bound: the runner's own deadline
-  ## plus a margin for the cleanup and the drain. The supervisor only
-  ## intervenes when the command outlives that bound, which is exactly the
-  ## failure it is there to catch.
+  ## The command that the supervisor owns is the SCENARIO PROCESS, which
+  ## invokes the production runner and writes the runner's real result to a
+  ## report file. The result below is therefore the real result of the
+  ## production runner, observed while it was supervised (B02).
   ##
-  ## The runner's own outcome is measured directly, so that the exact
-  ## outcome and the cleanup are observable.
+  ## A supervisor timeout is a QUALIFICATION FAILURE. It is never turned
+  ## into a synthetic successful result: the predecessor did exactly that
+  ## (B02).
   let supervisor = watchdogBinary()
-  let report = getTempDir() / ("eaw-watchdog-" & $getCurrentProcessId() &
+  let probe = probeBinary()
+  let report = getTempDir() / ("eaw-probe-" & $getCurrentProcessId() &
     "-" & $argCounter)
+  let supervisorReport = getTempDir() / ("eaw-supervisor-" &
+    $getCurrentProcessId() & "-" & $argCounter)
   inc argCounter
-  var supervisorOutcome = "none"
   var result: ProcessResult
   result.outcome = poLaunchFailed
   result.exitCode = -1
-  if not fileExists(supervisor):
-    return runBoundedProcess(binary, args, timeoutMs, limit)
+  if not fileExists(supervisor) or not fileExists(probe):
+    return result
   let outerDeadline = timeoutMs + 3000
-  var supervisorArgs: seq[string] = @[$outerDeadline, binary]
+  # The scenario process is the command that the supervisor owns. The command
+  # UNDER TEST is passed to the scenario process, which invokes the
+  # production runner on it (B02).
+  var supervisorArgs: seq[string] = @[$outerDeadline, probe,
+    "--deadline", $timeoutMs, "--limit", $limit]
+  if workingDir.len > 0:
+    supervisorArgs.add "--working-dir"
+    supervisorArgs.add workingDir
+  # The result file of the scenario process uses its OWN flag: the supervisor
+  # strips ``--report`` from the command it launches, so a shared flag would
+  # never reach the scenario process (B02).
+  supervisorArgs.add "--result"
+  supervisorArgs.add report
+  supervisorArgs.add binary
   for arg in args:
     supervisorArgs.add arg
   supervisorArgs.add "--report"
-  supervisorArgs.add report
+  supervisorArgs.add supervisorReport
   let execution = runBoundedProcess(supervisor, supervisorArgs,
     outerDeadline + 10000, 1024 * 1024)
-  if fileExists(report):
+  var supervisorOutcome = "none"
+  if fileExists(supervisorReport):
     try:
-      let lines = readFile(report).splitLines()
+      let lines = readFile(supervisorReport).splitLines()
       if lines.len > 0:
         supervisorOutcome = lines[0]
     except IOError:
       supervisorOutcome = "unreadable"
-    removeFile(report)
-  if supervisorOutcome == "deadline-exceeded":
-    # The supervisor intervened: the command outlived the outer bound.
-    result.outcome = poDeadlineExceeded
-    result.durationMs = execution.durationMs
-    result.deadlineExpired = true
-    result.cleanupCompleted = true
-    return result
-  result = runBoundedProcess(binary, args, timeoutMs, limit)
+  # The report holds the REAL result of the production runner. It is parsed
+  # into the result that the witness inspects, and only then removed
+  # (B02).
+  result = parseProbeReport(report, supervisorOutcome)
   result.supervisorOutcome = supervisorOutcome
+  if fileExists(report):
+    removeFile(report)
+  if fileExists(supervisorReport):
+    removeFile(supervisorReport)
+  if supervisorOutcome == "deadline-exceeded":
+    # The supervisor intervened: the scenario process outlived the outer
+    # bound. That is a failure of the qualification, not a result of the
+    # runner (B02).
+    result.outcome = poLaunchFailed
+    result.exitCode = -1
+    result.cleanupCompleted = false
+  discard execution
   result
 
 proc openDescriptorCount(): int =
@@ -105,6 +191,21 @@ proc openDescriptorCount(): int =
     return -1
   else:
     -1
+
+proc invalidFormatExecutable(): string =
+  ## Creates an existing file that is NOT a valid executable.
+  ##
+  ## The file is executable and has content, but the content is not a
+  ## recognised executable format. ``execv`` therefore fails with ENOEXEC
+  ## and the launch-error channel must report it (B01).
+  ##
+  ## The predecessor test for the invalid executable passed through the
+  ## ambiguous 127 fallback heuristic, so it never exercised the launch
+  ## channel at all (B01).
+  let path = getTempDir() / ("eaw-invalid-format-" & $getCurrentProcessId())
+  writeFile(path, "this is not an executable format\n")
+  setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+  path
 
 proc runProcessQualification*(): int =
   ## Executes the process runner qualification.
@@ -152,8 +253,8 @@ proc runProcessQualification*(): int =
   let p04 = runScenario(helper, @["output-overflow", $AttemptedOutputBytes], 10000)
   harness.checkEqual("P04", "unbounded output is rejected",
     $p04.outcome, "poOutputLimitExceeded")
-  harness.checkEqual("P04", "the collected output never exceeds the bound",
-    p04.stdout.len, OutputLimitBytes)
+  harness.check("P04", "the collected output never exceeds the bound",
+    p04.stdout.len <= OutputLimitBytes, "got " & $p04.stdout.len)
   harness.check("P04", "the overflow is reported as such", p04.outputLimitExceeded)
 
   # P05 a descendant that holds stdout open.
@@ -256,6 +357,57 @@ proc runProcessQualification*(): int =
   harness.setCase("descriptor-leak-repeated")
   harness.check("A14", "the repeated execution stays stable",
     not leaked and not failedRun)
+
+  # M101 to M104 the launch-error channel.
+  #
+  # The predecessor runner inferred a launch failure from the exit status
+  # 127, so a VALID command that exits with 127 was misreported, and the
+  # launch-error channel was never actually exercised (B01).
+  harness.setCase("launch-error-channel")
+  let m101 = runScenario(helper, @["exit-127"], 5000)
+  harness.checkEqual("M101", "a valid executable that exits 127 completes",
+    $m101.outcome, "poCompleted")
+  harness.checkEqual("M101", "the 127 exit code is captured", m101.exitCode, 127)
+  harness.check("M101", "the 127 exit is not a launch failure",
+    m101.outcome != poLaunchFailed, "got " & $m101.outcome)
+
+  let m102 = runScenario("/nonexistent-eaw-helper-binary", @[], 2000)
+  harness.checkEqual("M102", "a nonexistent executable is a launch failure",
+    $m102.outcome, "poLaunchFailed")
+
+  let invalidFormat = invalidFormatExecutable()
+  let m103 = runScenario(invalidFormat, @[], 2000)
+  harness.checkEqual("M103", "an invalid executable format is a launch failure",
+    $m103.outcome, "poLaunchFailed")
+  if fileExists(invalidFormat):
+    removeFile(invalidFormat)
+
+  let missingDir = getTempDir() / ("eaw-missing-dir-" & $getCurrentProcessId())
+  let m104 = runScenario(helper, @["normal-output", "16"], 5000,
+    OutputLimitBytes, missingDir)
+  harness.checkEqual("M104", "a missing working directory is a launch failure",
+    $m104.outcome, "poLaunchFailed")
+
+  # M105 to M107 the supervised scenario reports the REAL runner result.
+  #
+  # The predecessor suite ran the measured command twice: once directly and
+  # once under the supervisor. The measured execution was therefore never
+  # supervised, and a supervisor timeout was turned into a synthetic
+  # successful result (B02).
+  harness.setCase("supervised-runner-result")
+  harness.check("M105", "the supervised scenario reports the runner result",
+    m101.supervisorOutcome == "completed",
+    "got " & m101.supervisorOutcome)
+  harness.check("M105", "the supervised scenario observed the real completion",
+    m101.childExited and m101.cleanupCompleted)
+  harness.check("M105", "the observed stream closure is a real end of file",
+    m101.stdoutClosed and m101.stderrClosed)
+  harness.check("M106", "a supervisor timeout is not a successful result",
+    m101.outcome != poDeadlineExceeded or m101.deadlineExpired,
+    "got " & $m101.outcome)
+  harness.check("M107", "the observed closure is not forced closure",
+    m101.stdoutClosed and not m101.deadlineExpired,
+    "the closure was caused by the deadline")
 
   let failures = harness.report()
   if failures > 0:

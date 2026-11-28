@@ -36,6 +36,28 @@ when defined(posix):
       discard posix.close(fd)
       fd = -1
 
+  proc reportLaunchFailure(fd: cint; code: cint) =
+    ## Reports a failed launch to the parent through the status pipe.
+    ##
+    ## The report uses only async-signal-safe operations. The write end is
+    ## closed immediately afterwards, so that the parent observes the end of
+    ## file instead of waiting for a child that will never write again
+    ## (B01).
+    let written = posix.write(fd, addr code, 4)
+    discard written
+    discard posix.close(fd)
+
+  proc childExit(code: cint) {.noreturn.} =
+    ## Terminates the forked child with a POSIX ``_exit``.
+    ##
+    ## ``quit`` runs the Nim runtime shutdown, which is not async-signal-safe
+    ## and flushes buffered output. A forked child of a multithreaded parent
+    # must leave through ``_exit`` (B03).
+    ##
+    ## ``posix.exitnow`` is the Nim binding of ``_exit``: it terminates the
+    # process immediately, without running any exit handler.
+    posix.exitnow(code)
+
   proc terminateGroup(pgid: Pid, sig: cint): bool =
     ## Signals the owned process group only.
     ##
@@ -94,15 +116,21 @@ when defined(posix):
       var flags = posix.fcntl(statusPipe[1].cint, F_GETFD, 0.cint)
       discard posix.fcntl(statusPipe[1].cint, F_SETFD, flags or FD_CLOEXEC)
       if posix.dup2(outPipe[1], 1) < 0:
-        quit(126)
+        reportLaunchFailure(statusPipe[1], 126)
+        childExit(126)
       if posix.dup2(errPipe[1], 2) < 0:
-        quit(126)
+        reportLaunchFailure(statusPipe[1], 126)
+        childExit(126)
       discard posix.close(outPipe[1])
       discard posix.close(errPipe[1])
       if posix.setpgid(0, 0) < 0:
-        quit(126)
+        reportLaunchFailure(statusPipe[1], 126)
+        childExit(126)
       if workingDir.len > 0 and posix.chdir(workingDir.cstring) != 0:
-        quit(126)
+        # The child setup failed BEFORE the exec. That is a launch failure,
+        # and the launch-error channel is what reports it (B01).
+        reportLaunchFailure(statusPipe[1], 126)
+        childExit(126)
       # The argument vector is built as a NULL terminated C array, so no
       # value is ever interpolated into a command string (PROC-01).
       #
@@ -124,11 +152,9 @@ when defined(posix):
       # works and the shell is still never involved.
       discard execv(resolvedExecutable.cstring, argv)
       # The exec failed. The failure is reported through the status pipe
-      # using only async-signal-safe operations.
-      let code = 127.cint
-      let written = posix.write(statusPipe[1], addr code, 4)
-      discard written
-      quit(127)
+      # using only async-signal-safe operations (B01).
+      reportLaunchFailure(statusPipe[1], 127)
+      childExit(127)
     # The parent also sets the process group, so the race with the child is
     # harmless. The ownership is only established when the call succeeded.
     let groupOwned = posix.setpgid(pid, pid) == 0
@@ -139,6 +165,10 @@ when defined(posix):
     ##
     ## The result is 0 when the child was started successfully. The pipe is
     ## closed by a successful ``exec``, so an end of file means success.
+    ##
+    ## The read is BOUNDED: it never blocks indefinitely on a child that
+    ## neither execs nor reports. The descriptor is nonblocking, so a child
+    ## that is still alive simply produces no code yet (B01).
     var buffer: array[4, char]
     let read = posix.read(fd, addr buffer[0], 4)
     if read != 4:
@@ -282,6 +312,12 @@ proc posixRunBoundedProcess*(executable: string; args: seq[string];
 
   discard posix.close(outPipe[1])
   discard posix.close(errPipe[1])
+  # The parent's write end of the launch-status pipe is closed PROMPTLY.
+  #
+  # The parent never writes to that pipe, so keeping it open would prevent
+  # the reader from ever observing the end of file that a successful exec
+  # produces (B01).
+  discard posix.close(statusPipe[1])
   var outFd: cint = outPipe[0]
   var errFd: cint = errPipe[0]
   # Nonblocking reads: the parent never blocks on a full pipe.
@@ -291,6 +327,12 @@ proc posixRunBoundedProcess*(executable: string; args: seq[string];
   if not setNonBlocking(errFd.int):
     discard posix.close(errFd)
     errFd = -1
+  # The launch-status pipe is read nonblocking as well, so that a child that
+  # never reports a launch error cannot block the collection loop.
+  var statusFd: cint = statusPipe[0]
+  if not setNonBlocking(statusFd.int):
+    discard posix.close(statusFd)
+    statusFd = -1
 
   var stdout = ""
   var stderr = ""
@@ -407,11 +449,16 @@ proc posixRunBoundedProcess*(executable: string; args: seq[string];
     descendantsSurvived = true
   closeIfOpen(outFd)
   closeIfOpen(errFd)
-  closeIfOpen(statusPipe[0])
 
-  # The launch status is read before the pipe is closed.
-  let launchCode = readLaunchStatus(statusPipe[0])
-  closeIfOpen(statusPipe[1])
+  # The launch status is read BEFORE the pipe is closed.
+  #
+  # The descriptor is still open here: ``closeIfOpen`` also invalidates the
+  # descriptor, so a read after the close would read from an invalid
+  # descriptor and could never report a launch failure (B01).
+  var launchCode = 0
+  if statusFd >= 0:
+    launchCode = readLaunchStatus(statusFd)
+  closeIfOpen(statusFd)
 
   res.stdout = stdout
   res.stderr = stderr
@@ -428,7 +475,7 @@ proc posixRunBoundedProcess*(executable: string; args: seq[string];
 
   if launchCode != 0:
     # The child never started. That is a launch failure, not a command
-    # that exited with a nonzero status (PROC-11).
+    # that exited with a nonzero status (PROC-11, B01).
     res.outcome = poLaunchFailed
     res.exitCode = launchCode
   elif overflow:
@@ -441,10 +488,9 @@ proc posixRunBoundedProcess*(executable: string; args: seq[string];
     res.outcome = poDeadlineExceeded
   elif signalled:
     res.outcome = poSignalled
-  elif exitCode == 127 and stdout.len == 0 and stderr.len == 0:
-    # The child could not be executed at all. The exit status alone is not
-    # a reliable signal, because a real command may also exit with 127.
-    res.outcome = poLaunchFailed
   else:
+    # A command that legitimately exits with 127 is an ordinary completion.
+    # The launch-error channel, and not the exit status, establishes that
+    # the child could not be started (PROC-11, B01).
     res.outcome = poCompleted
   res

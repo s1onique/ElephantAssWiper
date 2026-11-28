@@ -367,6 +367,51 @@ const
       caseId: "wrong-suite-placement")
   ]
 
+  M1Witnesses* = [
+    MandatoryWitness(id: "M101", suite: "process",
+      description: "a valid executable that exits 127 is not a launch failure",
+      caseId: "launch-error-channel"),
+    MandatoryWitness(id: "M102", suite: "process",
+      description: "a nonexistent executable is a launch failure",
+      caseId: "launch-error-channel"),
+    MandatoryWitness(id: "M103", suite: "process",
+      description: "an invalid executable format is a launch failure",
+      caseId: "launch-error-channel"),
+    MandatoryWitness(id: "M104", suite: "process",
+      description: "a missing working directory is a launch failure",
+      caseId: "launch-error-channel"),
+    MandatoryWitness(id: "M105", suite: "process",
+      description: "the supervised scenario reports the real runner result",
+      caseId: "supervised-runner-result"),
+    MandatoryWitness(id: "M106", suite: "process",
+      description: "a supervisor timeout is not a successful result",
+      caseId: "supervised-runner-result"),
+    MandatoryWitness(id: "M107", suite: "process",
+      description: "the observed stream closure is a real end of file",
+      caseId: "supervised-runner-result"),
+    MandatoryWitness(id: "M108", suite: "qualification",
+      description: "a Git manifest failure cannot downgrade the authority",
+      caseId: "subject-authority"),
+    MandatoryWitness(id: "M109", suite: "qualification",
+      description: "a missing tracked input cannot downgrade the authority",
+      caseId: "subject-authority"),
+    MandatoryWitness(id: "M110", suite: "qualification",
+      description: "a tree without Git is the explicit non-Git mode",
+      caseId: "subject-authority"),
+    MandatoryWitness(id: "M111", suite: "unit",
+      description: "an expired Lease does not establish a primary identity",
+      caseId: "lease-freshness"),
+    MandatoryWitness(id: "M112", suite: "unit",
+      description: "a wrongly named Lease does not establish a primary identity",
+      caseId: "lease-freshness"),
+    MandatoryWitness(id: "M113", suite: "unit",
+      description: "a malformed Lease does not establish a primary identity",
+      caseId: "lease-freshness"),
+    MandatoryWitness(id: "M114", suite: "unit",
+      description: "a contradictory Lease cannot yield a healthy topology",
+      caseId: "topology-authority")
+  ]
+
 proc allWitnesses*(): seq[MandatoryWitness] =
   ## Every mandatory qualification obligation.
   ##
@@ -381,6 +426,8 @@ proc allWitnesses*(): seq[MandatoryWitness] =
   for witness in QualificationWitnesses:
     result.add(witness)
   for witness in AddendumWitnesses:
+    result.add(witness)
+  for witness in M1Witnesses:
     result.add(witness)
 
 proc witnessById*(id: string): MandatoryWitness =

@@ -22,7 +22,8 @@ EVIDENCE_DIR := $(CURDIR)/build/evidence
 PROMOTED_RECEIPT := $(CURDIR)/.factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
-        test-qualification helper lint receipt check clean promote-receipt
+        test-qualification helper watchdog probe lint receipt check clean \
+        promote-receipt
 
 all: build
 
@@ -57,7 +58,14 @@ watchdog:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/watchdog
 	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/watchdog --out:$(BIN_DIR)/watchdog $(TESTS_DIR)/support/watchdog.nim
 
-test-process: helper watchdog
+# The dedicated scenario process. It invokes the production runner and
+# serialises its real result, so that the independent supervisor owns the
+# lifetime of the process that runs the runner (B02).
+probe:
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
+	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/runner_probe $(TESTS_DIR)/support/runner_probe.nim
+
+test-process: helper watchdog probe
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/test_process $(TESTS_DIR)/process/main.nim
 

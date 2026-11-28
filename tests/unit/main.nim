@@ -12,6 +12,7 @@ import ../support/factories
 import ./correction_test
 import ./compatibility_test
 import ./identity_test
+import ./authority_test
 
 proc main(): int =
   let harness = newHarness("unit")
@@ -236,6 +237,9 @@ proc main(): int =
   harness.checkEqual("C35", "a diverged instance is reported as diverged",
     $roleOf(diverged, diverged.instances[1]), "DIVERGED")
 
+  # The authority witnesses are executed BEFORE the report, so that their
+  # structured execution records participate in the qualification receipt.
+  runAuthorityWitnesses(harness)
   let failures = harness.report()
   let correctionFailures = runCorrectionWitnesses()
   let compatibilityFailures = runCompatibilityWitnesses()

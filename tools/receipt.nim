@@ -40,10 +40,13 @@ const
     ## The bounded lifetime of one suite execution.
   ReceiptSchemaVersion* = "eaw.receipt/v2"
     ## The schema version of the receipt document.
-  GateBinaries* = ["gates", "receipt", "eaw", "proc_helper", "watchdog"]
+  GateBinaries* = ["gates", "receipt", "eaw", "proc_helper", "watchdog",
+                    "runner_probe"]
     ## The gate executables, which are part of the executable provenance.
     ## The independent supervisor is included: it supervises the process
-    ## qualification from outside the runner under test (R06).
+    ## qualification from outside the runner under test (R06). The scenario
+    ## process is included: it invokes the production runner and serialises
+    ## its real result (B02).
   EvidenceDirName* = "build/evidence"
     ## The ignored directory that holds the ordinary qualification output.
   HistoricalReceipt* = ".factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json"
@@ -152,6 +155,7 @@ proc buildAll(root: string; problems: var seq[string]): seq[string] =
       of "eaw": "src/eaw.nim"
       of "proc_helper": "tests/support/proc_helper.nim"
       of "watchdog": "tests/support/watchdog.nim"
+      of "runner_probe": "tests/support/runner_probe.nim"
       else: ""
     let (ok, detail) = buildExecutable(root, root / "bin" / binary, entry,
       ".nimcache/qualification/" & binary)
@@ -193,6 +197,16 @@ proc main(): int =
   let unreadable = unreadableSubjectInputs(manifest)
   for path in unreadable:
     problems.add "the mandatory input '" & path & "' could not be read"
+  # The authority of the subject is NEVER silently downgraded (B04).
+  #
+  # A tree that carries a Git repository, but whose manifest could not be
+  # acquired, has NO authoritative subject. The qualification fails closed:
+  # it never continues with a weaker, filesystem-derived subject.
+  if manifest.authority == saUnavailable:
+    problems.add "the qualification subject authority could not be " &
+      "established: " & manifest.detail
+  if manifest.authority == saGit and manifest.entries.len == 0:
+    problems.add "the Git manifest of the qualification subject is empty"
   if expectedSubject.len > 0 and expectedSubject != subject:
     echo "QUALIFICATION: FAIL"
     echo "  the supplied subject identity does not match the computed one"
@@ -296,6 +310,7 @@ proc main(): int =
   doc["subject_sha256"] = %subject
   doc["subject_files"] = %manifest.entries.len
   doc["subject_exclusions"] = %manifest.excluded
+  doc["subject_authority"] = %($manifest.authority)
   doc["witnesses_executed"] = %allRecords.len
   doc["distinct_witnesses"] = %executedIds.len
   doc["mandatory_witnesses_required"] = %allWitnesses().len
