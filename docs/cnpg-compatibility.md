@@ -8,6 +8,13 @@ made against.
 against the deployed operator version. The classification in
 `src/eaw/domain/lifecycle.nim` is version aware.
 
+**Immutability rule:** every upstream source is named by an immutable release
+tag or by an exact commit. A mutable branch such as ``main`` is never a
+verification source, because the content it yields can change after the
+verification. A release candidate is a specific, immutable tag, but a
+*final* release tag is preferred whenever one exists: a release candidate
+may be superseded before it ships.
+
 ## Sources of verification
 
 | Source                                                     | What it established                                     |
@@ -21,7 +28,7 @@ against the deployed operator version. The classification in
 | CNPG 1.29 monitoring                                        | The metric names, labels, endpoint and permissions      |
 | CNPG 1.30 replication                                       | The replication slot model                              |
 | CNPG 1.31 fencing                                           | The fencing semantics                                   |
-| `api/v1/cluster_types.go` on the release branches          | The exact `status.phase` strings                        |
+| `api/v1/cluster_types.go` at the release tags              | The exact `status.phase` strings                        |
 | PostgreSQL 18 `pg_replication_slots`                       | The slot states and the WAL retention semantics         |
 | PostgreSQL 18 monitoring statistics                        | The archiver and replication statistics                 |
 
@@ -42,6 +49,22 @@ against the deployed operator version. The classification in
 that release family and is implemented in EAW. "Differs" means the behaviour
 changed and EAW handles both variants. "Partial" means the capability exists
 but not in the form EAW relies on.
+
+### Documented, observed and qualified versions
+
+Three different notions of version must not be confused:
+
+| Notion              | Meaning                                                  |
+| ------------------- | -------------------------------------------------------- |
+| **Documented**      | The version family EAW has read in the upstream sources. |
+| **Observed**        | The version the operator reports through the `cnpg.io/operatorVersion` annotation. |
+| **Qualified**       | The version against which the offline fixtures were verified. |
+
+The compatibility model in `src/eaw/domain/compatibility.nim` is
+**version aware**: it selects a runtime contract from the observed operator
+version. An unknown or unparsable operator version yields `csUnknown` for
+every capability. EAW may then still observe conservatively, but it never
+claims that a capability is present, and it never claims compatibility.
 
 ### Patch-level notes
 
@@ -142,6 +165,11 @@ divergence or, once parked, when its PGDATA PVC is replaced or removed.
 
 * EAW must **not** duplicate the detection. The operator already detects
   divergence, fences the instance and drops the slot.
+* The operator's divergence containment is **not** the same thing as
+  administrative fencing. Containment is the operator's own response to a
+  detected divergence; administrative fencing is the `cnpg.io/fencedInstances`
+  annotation that a human sets. EAW reports both, and it never interprets
+  the operator's containment as a permanent prohibition on a rebuild.
 * EAW's job is to **observe and report** the divergence, and to notice that
   the instance is fenced and excluded from the quorum.
 * A future EAW remediation must not attempt to rebuild a diverged instance
@@ -167,15 +195,47 @@ CNPG **1.31.0-rc1** replaces the traditional instance bootstrap Jobs with
   `Creating a new replica`, with an event.
 * Tooling that watches the bootstrap Jobs must be updated.
 
+### The concrete 1.31 representation
+
+The CNPG 1.31 bootstrap is represented by two independent facts:
+
+| Fact                        | Kind      | Meaning                                   |
+| --------------------------- | --------- | ----------------------------------------- |
+| `cnpg.io/bootstrapPending`  | annotation | `"true"` while the bootstrap has not completed |
+| `bootstrap-instance`        | init container | The container that performs the bootstrap |
+
+The annotation is **removed** once the bootstrap succeeds. The init container
+**remains in the Pod specification for the whole lifetime of the Pod**, so its
+mere presence is never evidence of an active bootstrap. Only its execution
+state is.
+
 ### Consequences for EAW
 
 **The absence of a bootstrap Job is not evidence that no bootstrap is
 occurring.** EAW detects a bootstrap from either of two independent
 signals:
 
-1. an active bootstrap Job with a `cnpg.io/jobRole` of `initdb`, `join`,
+1. an **active** bootstrap Job with a `cnpg.io/jobRole` of `initdb`, `join`,
    `pg_basebackup` or `recovery` (CNPG up to 1.30); or
-2. a bootstrap init container on the instance Pod (CNPG 1.31+).
+2. the documented `bootstrap-instance` init container of the instance Pod,
+   while it is actually running or waiting, or while the
+   `cnpg.io/bootstrapPending` annotation is `"true"` (CNPG 1.31+).
+
+The classification is deliberately conservative:
+
+| Observed evidence                             | Classification    |
+| --------------------------------------------- | ----------------- |
+| Active bootstrap Job                          | Bootstrapping     |
+| Successfully completed Job                    | Not bootstrapping |
+| Failed Job                                    | Bootstrap failure |
+| Pending `bootstrap-instance`                  | Bootstrapping     |
+| Running `bootstrap-instance`                  | Bootstrapping     |
+| Successfully completed `bootstrap-instance`   | Not bootstrapping |
+| Conflicting bootstrap evidence                | Unknown           |
+| Bootstrap status unavailable                  | Unknown           |
+
+A bootstrap Job stays a Job in the domain model. It is never fabricated into
+an instance Pod, because that would give the Job an ambiguous identity.
 
 The fixture `tests/fixtures/bootstrapping-job` and
 `tests/fixtures/bootstrapping-init` exercise the two paths separately.
@@ -235,6 +295,38 @@ The `pg_replication_slots` view provides the fields EAW will need:
 
 `wal_status = lost` means the slot is no longer usable. `safe_wal_size` is
 `NULL` for a lost slot and for `max_slot_wal_keep_size = -1`.
+
+### The quantities EAW must not conflate
+
+`safe_wal_size` is **not** the retained WAL size and it is **not** the number
+of bytes that occupy the disk. It is the remaining WAL safety budget: the
+amount of additional WAL that may be generated before the slot risks being
+lost. The relevant LSN distances are:
+
+```
+slot retention distance = LSN_current - LSN_restart
+replica replay lag      = LSN_current - LSN_replay
+```
+
+These are two different quantities and neither is a byte count. A byte count
+requires the WAL segment size and the number of retained segments, and even
+then it is an estimate rather than an observation. EAW therefore reports LSN
+distances and never a "retained bytes" figure that it cannot observe.
+
+CNPG already documents default replication-slot metrics that carry the lag
+from the primary. The exact SQL expressions behind those metrics must be
+inspected at the relevant release tags before EAW concludes that a custom
+metric is necessary. M1 does not collect PostgreSQL telemetry, so no metric
+is scraped yet.
+
+### Plugin-based backup systems
+
+CNPG documents that some native backup status fields and metrics stop being
+updated once a cluster migrates to a plugin-based backup system such as
+Barman Cloud. EAW must not interpret such a stale value as current
+recoverability evidence. The authoritative backup and archival observations
+are the plugin's own, and EAW must report them as unavailable until M1
+collects them explicitly.
 
 ## The CNPG labels and annotations EAW relies on
 

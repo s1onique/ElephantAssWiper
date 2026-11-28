@@ -40,9 +40,12 @@ const
     FixtureCase(name: "transitioning", lifecycle: "SWITCHOVER",
       verdict: "transitioning", topology: "unknown",
       replication: "unknown", evidenceComplete: true),
+    # The bootstrap Job stays a Job. It is no longer fabricated into an
+    # instance with a missing readiness condition, so the topology evidence
+    # itself is complete (F18).
     FixtureCase(name: "bootstrapping-job", lifecycle: "BOOTSTRAPPING",
       verdict: "transitioning", topology: "unknown",
-      replication: "unknown", evidenceComplete: false),
+      replication: "unknown", evidenceComplete: true),
     FixtureCase(name: "bootstrapping-init", lifecycle: "BOOTSTRAPPING",
       verdict: "transitioning", topology: "unknown",
       replication: "unknown", evidenceComplete: true),
@@ -67,9 +70,12 @@ const
     FixtureCase(name: "conflicting-role", lifecycle: "UNKNOWN",
       verdict: "unknown", topology: "healthy",
       replication: "unknown", evidenceComplete: true),
-    FixtureCase(name: "ownership-mismatch", lifecycle: "UNKNOWN",
-      verdict: "unknown", topology: "healthy",
-      replication: "unknown", evidenceComplete: false),
+    # The foreign Pod is not owned by the Cluster, so it is not associated
+    # with it. The Cluster therefore shows fewer instances than it desires,
+    # which is a scaling transition rather than an ownership contradiction.
+    FixtureCase(name: "ownership-mismatch", lifecycle: "SCALING",
+      verdict: "transitioning", topology: "degraded",
+      replication: "unknown", evidenceComplete: true),
     FixtureCase(name: "duplicate-pod-name", lifecycle: "UNKNOWN",
       verdict: "unknown", topology: "degraded",
       replication: "unknown", evidenceComplete: true),
@@ -83,8 +89,9 @@ const
 
 proc runFixtureContracts*(): int =
   ## Executes the fixture-driven classification witnesses.
-  let harness = newHarness()
+  let harness = newHarness("integration")
   for scenario in Cases:
+    harness.setCase("fixture-" & scenario.name)
     let (ok, collection, err) = loadFixture(fixturesRoot() / scenario.name)
     harness.check("T29", "the " & scenario.name & " fixture loads offline", ok, err)
     if not ok:

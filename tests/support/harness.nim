@@ -2,8 +2,12 @@
 ##
 ## The harness records every executed witness so that the qualification
 ## receipt can report actual outcomes rather than a claimed count.
+##
+## The structured execution record is the authoritative qualification
+## artefact. The human readable PASS/FAIL lines are presentation only
+## (Addendum A2).
 
-import std/[strutils, times, json]
+import std/json
 
 type
   WitnessOutcome* = enum
@@ -16,22 +20,36 @@ type
     description*: string
     outcome*: WitnessOutcome
     detail*: string
+    caseId*: string
+      ## The stable identity of the test case that executed the witness. It
+      ## is captured when the witness runs, so a later case never rewrites
+      ## the identity of an earlier witness.
+    assertionIndex*: int
+      ## The ordinal of the assertion inside its witness. Several assertions
+      ## may share one witness identity; the assertion identity is unique.
 
   Harness* = ref object
     ## Collects the outcome of every executed witness.
     witnesses*: seq[Witness]
     current*: string
+    suite*: string
+    caseId*: string
 
-proc newHarness*(): Harness =
+proc newHarness*(suite = "unknown"): Harness =
   ## Creates an empty harness.
-  Harness(witnesses: @[])
+  Harness(witnesses: @[], suite: suite, caseId: suite)
+
+proc setCase*(harness: Harness, caseId: string) =
+  ## Sets the stable identity of the current test case.
+  harness.caseId = caseId
 
 proc check*(harness: Harness, witnessId: string, description: string,
             condition: bool, detail = "") =
   ## Records the outcome of a single witness.
   harness.witnesses.add(Witness(id: witnessId, description: description,
     outcome: (if condition: woPassed else: woFailed),
-    detail: detail))
+    detail: detail, caseId: harness.caseId,
+    assertionIndex: harness.witnesses.len))
 
 proc checkEqual*(harness: Harness, witnessId: string, description: string,
                  actual, expected: string) =
@@ -51,8 +69,28 @@ proc checkEqual*(harness: Harness, witnessId: string, description: string,
   harness.check(witnessId, description, actual == expected,
     "expected " & $expected & ", got " & $actual)
 
+proc recordNode*(harness: Harness, witness: Witness): JsonNode =
+  ## Builds one structured execution record.
+  var node = newJObject()
+  node["schema_version"] = %"eaw.witness/v1"
+  node["suite"] = %harness.suite
+  node["witness_id"] = %witness.id
+  node["case_id"] = %witness.caseId
+  node["status"] = %(if witness.outcome == woPassed: "passed" else: "failed")
+  node["description"] = %witness.description
+  node["assertions_executed"] = %1
+  node["assertions_failed"] = %(if witness.outcome == woFailed: 1 else: 0)
+  node["assertion_id"] = %(witness.id & "#" & $witness.assertionIndex)
+  if witness.detail.len > 0:
+    node["detail"] = %witness.detail
+  node
+
 proc report*(harness: Harness): int =
   ## Prints the witness report and returns the number of failures.
+  ##
+  ## The structured execution records are printed on stdout as one JSON
+  ## object per line. They are the authoritative qualification artefact;
+  ## the human readable lines are presentation only (Addendum A2).
   var failed = 0
   echo "== witness report =="
   for witness in harness.witnesses:
@@ -63,6 +101,8 @@ proc report*(harness: Harness): int =
         echo "          ", witness.detail
       inc failed
   echo "== ", harness.witnesses.len, " witnesses executed, ", failed, " failed =="
+  for witness in harness.witnesses:
+    echo $harness.recordNode(witness)
   failed
 
 proc passedCount*(harness: Harness): int =
@@ -75,12 +115,30 @@ proc failedCount*(harness: Harness): int =
     if witness.outcome == woFailed:
       inc result
 
+proc executedIds*(harness: Harness): seq[string] =
+  ## The distinct witness identities that were actually executed.
+  for witness in harness.witnesses:
+    if witness.id notin result:
+      result.add(witness.id)
+
+proc executionRecords*(harness: Harness): seq[JsonNode] =
+  ## The structured execution records of every executed witness.
+  for witness in harness.witnesses:
+    result.add(harness.recordNode(witness))
+
 proc jsonReceipt*(harness: Harness, subject: string): string =
   ## Renders the executed witnesses as a machine readable receipt.
-  var parts: seq[string] = @[]
+  ##
+  ## The document is produced with the standard JSON serialiser, so it always
+  ## round-trips (A18).
+  var root = newJObject()
+  root["schema_version"] = %"eaw.witness/v1"
+  root["subject"] = %subject
+  root["suite"] = %harness.suite
+  var records = newJArray()
   for witness in harness.witnesses:
-    let outcome = if witness.outcome == woPassed: "passed" else: "failed"
-    parts.add("    {\"id\": \"" & witness.id & "\", \"description\": \"" &
-      witness.description.escapeJson & "\", \"outcome\": \"" & outcome & "\"}")
-  "{\n  \"subject\": \"" & subject & "\",\n  \"witnesses\": [\n" &
-    parts.join(",\n") & "\n  ]\n}"
+    records.add(harness.recordNode(witness))
+  root["witnesses"] = records
+  root["witnesses_executed"] = %harness.witnesses.len
+  root["witnesses_failed"] = %harness.failedCount()
+  $root

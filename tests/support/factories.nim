@@ -3,11 +3,10 @@
 ## The factories build domain observations directly, without Kubernetes,
 ## PostgreSQL, S3 or network access.
 
-import std/tables
-
 import ../../src/eaw/domain/identity
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
+import ../../src/eaw/domain/compatibility
 
 proc makeInstance*(name: string; role: string = "replica";
                    ready: bool = true; uid: string = "";
@@ -17,7 +16,10 @@ proc makeInstance*(name: string; role: string = "replica";
                    bootstrapJob: bool = false;
                    nodeName: string = "node-1";
                    roleState: EvidenceState = esObserved;
-                   readyState: EvidenceState = esObserved): InstanceObservation =
+                   readyState: EvidenceState = esObserved;
+                   bootstrapContainer: string = "";
+                   bootstrapPending: bool = false;
+                   deleting: bool = false): InstanceObservation =
   ## Builds one instance observation.
   var inst: InstanceObservation
   inst.identity.instanceName = name
@@ -38,6 +40,16 @@ proc makeInstance*(name: string; role: string = "replica";
   inst.fenced = ObservedBool(state: esObserved, value: false)
   inst.initContainers = initContainers
   inst.bootstrapJobActive = ObservedBool(state: esObserved, value: bootstrapJob)
+  if bootstrapContainer.len > 0:
+    inst.bootstrapContainerState = Observed(state: esObserved,
+      value: bootstrapContainer)
+  else:
+    inst.bootstrapContainerState = Observed(state: esMissing,
+      detail: "no bootstrap init container was reported")
+  inst.bootstrapPending = ObservedBool(state: esObserved,
+    value: bootstrapPending)
+  inst.bootstrapEvidence = Evidence(state: esObserved)
+  inst.deleting = ObservedBool(state: esObserved, value: deleting)
   inst
 
 proc makeCluster*(instances: seq[InstanceObservation];
@@ -51,7 +63,11 @@ proc makeCluster*(instances: seq[InstanceObservation];
                   desiredState: EvidenceState = esObserved;
                   hibernated: bool = false;
                   fencedInstances: seq[string] = @[];
-                  divergedInstances: seq[string] = @[]): ClusterObservation =
+                  divergedInstances: seq[string] = @[];
+                  fencingWildcard: bool = false;
+                  fencingState: EvidenceState = esObserved;
+                  operatorVersion: string = "1.30.2";
+                  capabilities: seq[CapabilitySupport] = @[]): ClusterObservation =
   ## Builds one cluster observation.
   var cluster: ClusterObservation
   cluster.identity = ClusterIdentity(
@@ -60,7 +76,7 @@ proc makeCluster*(instances: seq[InstanceObservation];
       resourceVersion: "1000", generation: 1),
     namespace: "database", name: "elephant",
     clusterUid: "uid-cluster-elephant", generation: 1,
-    resourceVersion: "1000", operatorVersion: "1.30.2",
+    resourceVersion: "1000", operatorVersion: operatorVersion,
     cnpgApiVersion: "postgresql.cnpg.io/v1")
   cluster.desiredInstances = ObservedInt(state: desiredState, value: desired)
   cluster.statusInstances = ObservedInt(state: esObserved,
@@ -79,4 +95,14 @@ proc makeCluster*(instances: seq[InstanceObservation];
   cluster.divergedInstances = divergedInstances
   cluster.leasePresent = ObservedBool(state: esObserved, value: true)
   cluster.leaseHolder = Observed(state: esObserved, value: "elephant-1")
+  cluster.leaseEvidence = Evidence(state: esObserved)
+  cluster.fencingEvidence = Evidence(state: fencingState)
+  cluster.fencingWildcard = ObservedBool(state: esObserved,
+    value: fencingWildcard)
+  cluster.fencedInstances = fencedInstances
+  if capabilities.len > 0:
+    cluster.capabilities = capabilities
+  else:
+    cluster.capabilities.add(capabilityForVersion(operatorVersion,
+      CapabilityDivergence))
   cluster

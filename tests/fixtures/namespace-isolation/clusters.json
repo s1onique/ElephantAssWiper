@@ -1,0 +1,54 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "postgresql.cnpg.io/v1",
+      "kind": "Cluster",
+      "metadata": {
+        "name": "postgres",
+        "namespace": "production",
+        "uid": "uid-cluster-production",
+        "resourceVersion": "100",
+        "generation": 1,
+        "annotations": {
+          "cnpg.io/operatorVersion": "1.31.0"
+        }
+      },
+      "spec": {
+        "instances": 2
+      },
+      "status": {
+        "phase": "Cluster in healthy state",
+        "currentPrimary": "postgres-1",
+        "instances": 2,
+        "readyInstances": 2,
+        "observedGeneration": 1
+      }
+    },
+    {
+      "apiVersion": "postgresql.cnpg.io/v1",
+      "kind": "Cluster",
+      "metadata": {
+        "name": "postgres",
+        "namespace": "testing",
+        "uid": "uid-cluster-testing",
+        "resourceVersion": "100",
+        "generation": 1,
+        "annotations": {
+          "cnpg.io/operatorVersion": "1.31.0"
+        }
+      },
+      "spec": {
+        "instances": 2
+      },
+      "status": {
+        "phase": "Cluster in healthy state",
+        "currentPrimary": "postgres-1",
+        "instances": 2,
+        "readyInstances": 2,
+        "observedGeneration": 1
+      }
+    }
+  ]
+}

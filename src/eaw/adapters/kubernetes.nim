@@ -12,15 +12,21 @@
 ##    of the child process (ENG-09);
 ##  * the adapter never performs a mutating request and never reads Secrets.
 
-import std/[os, osproc, strutils, json, streams, times]
+import std/[strutils, json]
+
+import ./process_runner
+import ../domain/observation
 
 type
   CollectOutcome* = enum
     ## The outcome of a single resource collection.
-    coObserved
-      ## The resource collection succeeded.
+    ##
+    ## ``coAbsent`` is the first member on purpose: a zero-initialised
+    ## outcome must never be a successful observation.
     coAbsent
       ## The resource is authoritatively absent.
+    coObserved
+      ## The resource collection succeeded.
     coForbidden
       ## The API server denied access. Evidence is unavailable.
     coUnavailable
@@ -31,6 +37,11 @@ type
       ## The API is not available in this cluster. Compatibility limitation.
     coDeadlineExceeded
       ## The deadline was exceeded. The observation is incomplete.
+    coOutputLimitExceeded
+      ## The subprocess produced more output than the configured bound.
+      ## This is distinct from an ordinary command failure (PROC-09).
+    coLaunchFailed
+      ## The subprocess could not be started at all.
     coFailed
       ## The subprocess failed for another reason.
 
@@ -41,20 +52,14 @@ type
     stderr*: string
     exitCode*: int
 
-  DrainState* = ref object
-    ## The shared state of the output draining thread.
-    ## The stream is held separately from the process so that no reference
-    ## cycle is created between the thread state and the process.
-    stream*: Stream
-    output*: string
-    truncated*: bool
-    maxBytes*: int
-
   KubectlConfig* = object
     ## Configuration of the bounded kubectl adapter.
     binary*: string
     contextName*: string
     namespace*: string
+      ## The explicit namespace scope. Empty means the context namespace.
+    allNamespaces*: bool
+      ## True when the collection spans every namespace.
     timeoutMs*: int
     maxOutputBytes*: int
     requestTimeoutSeconds*: int
@@ -100,98 +105,73 @@ proc classifyStderr*(stderrText: string, exitCode: int): CollectOutcome =
     return coDeadlineExceeded
   coFailed
 
-proc drainOutput(state: DrainState) {.thread, nimcall.} =
-  ## Drains the child output into a bounded buffer.
-  ##
-  ## The thread stops as soon as the child closes its output stream, so the
-  ## caller can join it after the child has been reaped.
-  var collected = ""
-  var truncated = false
-  var buffer = newString(65536)
-  while true:
-    let read = state.stream.readDataStr(buffer, 0 ..< buffer.len)
-    if read <= 0:
-      break
-    let chunk = buffer[0 ..< read]
-    if collected.len + chunk.len > state.maxBytes:
-      let room = state.maxBytes - collected.len
-      if room > 0:
-        collected.add chunk[0 ..< room]
-      truncated = true
-      break
-    collected.add chunk
-  state.output = collected
-  state.truncated = truncated
+proc outcomeOf*(outcome: ProcessOutcome): CollectOutcome =
+  ## Maps a bounded subprocess outcome onto a collection outcome.
+  case outcome
+  of poCompleted: coObserved
+  of poDeadlineExceeded: coDeadlineExceeded
+  of poOutputLimitExceeded: coOutputLimitExceeded
+  of poLaunchFailed: coLaunchFailed
+  of poSignalled: coFailed
 
 proc runBounded*(adapter: KubernetesAdapter,
                  args: seq[string]): CommandResult =
   ## Runs kubectl with an argument vector and a hard deadline.
   ##
-  ## The child is killed if it outlives the deadline, and its output is
-  ## truncated once it exceeds the configured bound. The output is drained by
-  ## a dedicated thread, so that a chatty child can never block the parent
-  ## and the deadline is always honoured.
-  var argv = newSeq[string](1 + args.len)
-  argv[0] = adapter.config.binary
-  for i, arg in args:
-    argv[1 + i] = arg
+  ## The bounded POSIX process runner enforces the deadline with a monotonic
+  ## clock, bounds the collected output and reaps every owned child. A
+  ## descendant that holds the output pipe open cannot block EAW
+  ## indefinitely (F06, F17).
+  let execution = runBoundedProcess(adapter.config.binary, args,
+    adapter.config.timeoutMs, adapter.config.maxOutputBytes)
+  var cmdResult: CommandResult
+  cmdResult.outcome = outcomeOf(execution.outcome)
+  cmdResult.stdout = execution.stdout
+  cmdResult.stderr = execution.stderr
+  cmdResult.exitCode = execution.exitCode
+  if execution.outcome == poOutputLimitExceeded:
+    cmdResult.stderr = "kubectl output exceeded the configured bound of " &
+      $adapter.config.maxOutputBytes & " bytes"
+  elif execution.outcome == poDeadlineExceeded:
+    cmdResult.stderr = "kubectl exceeded the " &
+      $adapter.config.timeoutMs & "ms deadline"
+  elif execution.outcome == poLaunchFailed:
+    cmdResult.stderr = "kubectl could not be started"
+  elif execution.exitCode != 0:
+    cmdResult.outcome = classifyStderr(execution.stdout & execution.stderr,
+      execution.exitCode)
+  cmdResult
 
-  var process: Process
-  try:
-    process = startProcess(argv[0], args = argv[1..^1],
-                           options = {poUsePath, poStdErrToStdOut})
-  except IOError, OSError:
-    return CommandResult(outcome: coUnavailable,
-                          stderr: "kubectl could not be started")
+proc evidenceState*(adapter: KubernetesAdapter, outcome: CollectOutcome): EvidenceState =
+  ## Maps a collection outcome onto the typed evidence authority.
+  ##
+  ## Only a successful collection is observed evidence. Every other outcome
+  ## keeps its own authority, so an unavailable collection never becomes an
+  ## empty collection (F02).
+  case outcome
+  of coObserved: esObserved
+  of coAbsent: esMissing
+  of coUnsupported: esUnsupported
+  of coForbidden, coUnavailable, coLaunchFailed: esUnavailable
+  of coInvalidJson: esInvalid
+  of coDeadlineExceeded: esUnavailable
+  of coOutputLimitExceeded: esInvalid
+  of coFailed: esUnavailable
 
-  let state = DrainState(stream: process.outputStream, output: "",
-                         truncated: false,
-                         maxBytes: adapter.config.maxOutputBytes)
-  var reader: Thread[DrainState]
-  createThread(reader, drainOutput, state)
-
-  let deadline = epochTime() + adapter.config.timeoutMs.float / 1000.0
-  var timedOut = false
-  while process.running:
-    if epochTime() > deadline:
-      timedOut = true
-      break
-    sleep(20)
-
-  if timedOut:
-    # The request timeout alone does not bound the child lifetime, so the
-    # child is terminated and then killed if it refuses to exit.
-    if process.running:
-      process.terminate()
-      sleep(50)
-    if process.running:
-      process.kill()
-    discard process.waitForExit()
-    # Closing the stream releases the reader thread even when a grandchild
-    # of the child still holds the write end of the pipe open.
-    try:
-      state.stream.close()
-    except IOError, OSError:
-      discard
-    joinThread(reader)
-    var bounded = state.output
-    if bounded.len > adapter.config.maxOutputBytes:
-      bounded = bounded[0 ..< adapter.config.maxOutputBytes]
-    return CommandResult(outcome: coDeadlineExceeded,
-                          stdout: bounded,
-                          stderr: "kubectl exceeded the " &
-                            $adapter.config.timeoutMs & "ms deadline")
-
-  let code = process.waitForExit()
-  joinThread(reader)
-  let text = state.output
-  if state.truncated:
-    return CommandResult(outcome: coFailed, stdout: text,
-      stderr: "kubectl output exceeded the configured bound of " &
-        $adapter.config.maxOutputBytes & " bytes")
-  if code == 0:
-    return CommandResult(outcome: coObserved, stdout: text, exitCode: code)
-  CommandResult(outcome: classifyStderr(text, code), stdout: text, exitCode: code)
+proc outcomeDetail*(adapter: KubernetesAdapter, outcome: CollectOutcome,
+                    label: string): string =
+  ## A short, sanitized explanation of a non-observed collection outcome.
+  case outcome
+  of coObserved: ""
+  of coAbsent: "the " & label & " collection is empty"
+  of coForbidden: "access to the " & label & " collection was forbidden"
+  of coUnsupported: "the " & label & " API is not available"
+  of coUnavailable: "the " & label & " collection could not be completed"
+  of coInvalidJson: "the " & label & " collection returned a malformed response"
+  of coDeadlineExceeded: "the " & label & " collection exceeded the deadline"
+  of coOutputLimitExceeded: "the " & label & " collection exceeded the output bound"
+  of coLaunchFailed: "the " & label & " collection could not be started"
+  of coFailed: "the " & label & " collection failed"
 
 proc baseArgs*(adapter: KubernetesAdapter): seq[string] =
   ## Builds the common argument prefix.
@@ -225,14 +205,25 @@ proc parseJson*(commandResult: CommandResult): (bool, JsonNode) =
   except JsonParsingError:
     (false, newJObject())
 
+proc scopeArgs*(adapter: KubernetesAdapter): seq[string] =
+  ## Builds the namespace scope arguments of a kubectl invocation.
+  ##
+  ## ``-A`` spans every namespace, an explicit namespace restricts the scope
+  ## and the default resolves to the selected context namespace. The scope is
+  ## applied identically to every collection, so the supporting evidence
+  ## always matches the cluster scope (F03, C07, C08).
+  result = @[]
+  if adapter.config.allNamespaces:
+    result.add("--all-namespaces")
+  elif adapter.config.namespace.len > 0:
+    result.add("--namespace")
+    result.add(adapter.config.namespace)
+
 proc listClusters*(adapter: KubernetesAdapter): (CollectOutcome, seq[JsonNode]) =
   ## Collects the CNPG Cluster resources visible to the adapter.
   var args = @["clusters.postgresql.cnpg.io"]
-  if adapter.config.namespace.len > 0:
-    args.add("--namespace")
-    args.add(adapter.config.namespace)
-  else:
-    args.add("--all-namespaces")
+  for arg in adapter.scopeArgs():
+    args.add(arg)
   let cmd = adapter.getJson(args)
   if cmd.outcome != coObserved:
     return (cmd.outcome, @[])
@@ -249,10 +240,11 @@ proc listClusters*(adapter: KubernetesAdapter): (CollectOutcome, seq[JsonNode]) 
 proc listNamespaced*(adapter: KubernetesAdapter,
                      resource: string): (CollectOutcome, seq[JsonNode]) =
   ## Collects a namespaced resource collection.
+  ##
+  ## The scope is identical to the cluster collection scope (F03, C07).
   var args = @[resource]
-  if adapter.config.namespace.len > 0:
-    args.add("--namespace")
-    args.add(adapter.config.namespace)
+  for arg in adapter.scopeArgs():
+    args.add(arg)
   let cmd = adapter.getJson(args)
   if cmd.outcome != coObserved:
     return (cmd.outcome, @[])

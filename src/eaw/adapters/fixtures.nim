@@ -2,13 +2,19 @@
 ##
 ## A fixture directory contains the same JSON documents that the live
 ## adapter would collect. Both paths feed the identical production
-## assessment code, so an offline qualification is meaningful.
+## normalization function, so an offline qualification is meaningful (C24).
+##
+## A missing or empty fixture file is NOT an authoritative Kubernetes list: it
+## is reported as unavailable evidence. A successful empty collection and an
+## unavailable collection remain distinguishable throughout the pipeline
+## (F02, C03).
 
-import std/[os, json, strutils, tables]
+import std/[os, json, strutils]
 
 import ../domain/identity
 import ../domain/observation
-import ./cnpg
+import ../domain/normalization
+import ../domain/mapping
 
 type
   FixtureError* = object
@@ -24,25 +30,39 @@ const
   FileLeases* = "leases.json"
   FileManifest* = "fixture.json"
 
-proc readItems(path: string): (bool, seq[JsonNode], string) =
+  ResourceClusters* = "clusters"
+  ResourcePods* = "pods"
+  ResourcePvcs* = "persistentvolumeclaims"
+  ResourceJobs* = "jobs"
+  ResourceLeases* = "leases"
+
+proc readItems(path: string, resource: string):
+             (EvidenceState, seq[JsonNode], string) =
   ## Reads a Kubernetes list document from a fixture file.
+  ##
+  ## The three results are (state, items, detail). A missing or empty file is
+  ## ``esUnavailable``: it is not an authoritative empty list (F02, C03).
   if not fileExists(path):
-    return (true, @[], "")
+    return (esUnavailable, @[], "the fixture file " & path & " is missing")
   try:
     let text = readFile(path)
     if text.strip().len == 0:
-      return (true, @[], "")
+      return (esUnavailable, @[], "the fixture file " & path & " is empty")
     let node = parseJson(text)
     if node.kind != JObject or not node.hasKey("items"):
-      return (false, @[], "fixture " & path & " is not a Kubernetes list")
+      return (esInvalid, @[], "fixture " & path & " is not a Kubernetes list")
+    if node["items"].kind != JArray:
+      return (esInvalid, @[], "fixture " & path & " does not hold an items array")
     var items: seq[JsonNode] = @[]
     for item in node["items"].items:
+      if item.kind != JObject:
+        return (esInvalid, @[], "fixture " & path & " holds a non-object item")
       items.add(item)
-    (true, items, "")
+    (esObserved, items, "")
   except JsonParsingError as e:
-    (false, @[], "fixture " & path & " is not valid JSON: " & e.msg)
+    (esInvalid, @[], "fixture " & path & " is not valid JSON: " & e.msg)
   except IOError as e:
-    (false, @[], "fixture " & path & " could not be read: " & e.msg)
+    (esUnavailable, @[], "fixture " & path & " could not be read: " & e.msg)
 
 proc loadFixture*(directory: string): (bool, ClusterCollection, string) =
   ## Loads a fixture directory into a cluster collection.
@@ -64,95 +84,55 @@ proc loadFixture*(directory: string): (bool, ClusterCollection, string) =
     except JsonParsingError:
       discard
 
-  let (okClusters, clusterNodes, errClusters) =
-    readItems(directory / FileClusters)
-  if not okClusters:
-    return (false, collection, errClusters)
-  let (okPods, podNodes, errPods) = readItems(directory / FilePods)
-  if not okPods:
-    return (false, collection, errPods)
-  let (okPvcs, pvcNodes, errPvcs) = readItems(directory / FilePvcs)
-  if not okPvcs:
-    return (false, collection, errPvcs)
-  let (okJobs, jobNodes, errJobs) = readItems(directory / FileJobs)
-  if not okJobs:
-    return (false, collection, errJobs)
-  let (okLeases, leaseNodes, errLeases) = readItems(directory / FileLeases)
-  if not okLeases:
-    return (false, collection, errLeases)
+  var resources: CollectedResources
+  var collections: seq[ResourceCollection] = @[]
+  var fatal = ""
 
-  # Group the Pods and PVCs per cluster.
-  var podsByCluster = initTable[string, seq[JsonNode]]()
-  var pvcsByCluster = initTable[string, seq[JsonNode]]()
-  var jobsByCluster = initTable[string, seq[JsonNode]]()
-  var leasesByCluster = initTable[string, seq[JsonNode]]()
+  let (clusterState, clusterNodes, clusterErr) =
+    readItems(directory / FileClusters, ResourceClusters)
+  collections.add(ResourceCollection(resource: ResourceClusters,
+    state: clusterState, items: clusterNodes.len, detail: clusterErr))
+  if clusterState == esInvalid:
+    return (false, collection, clusterErr)
+  resources.clusters = clusterNodes
 
-  for node in podNodes:
-    let clusterName = node.labelOf(LabelCluster)
-    if clusterName.len > 0:
-      podsByCluster.mgetOrPut(clusterName, @[]).add(node)
-  for node in pvcNodes:
-    let clusterName = node.labelOf(LabelCluster)
-    if clusterName.len > 0:
-      pvcsByCluster.mgetOrPut(clusterName, @[]).add(node)
-  for node in jobNodes:
-    let clusterName = node.labelOf(LabelCluster)
-    if clusterName.len > 0:
-      jobsByCluster.mgetOrPut(clusterName, @[]).add(node)
-  for node in leaseNodes:
-    let clusterName = node.labelOf(LabelCluster)
-    if clusterName.len > 0:
-      leasesByCluster.mgetOrPut(clusterName, @[]).add(node)
+  let podState = readItems(directory / FilePods, ResourcePods)
+  collections.add(ResourceCollection(resource: ResourcePods,
+    state: podState[0], items: podState[1].len, detail: podState[2]))
+  resources.pods = podState[1]
+  if podState[0] == esInvalid and fatal.len == 0:
+    fatal = podState[2]
 
-  for node in clusterNodes:
-    var cluster = node.clusterObservationFrom()
-    let clusterName = cluster.identity.name
-    for podNode in podsByCluster.getOrDefault(clusterName, @[]):
-      var inst = podNode.instanceObservationFrom(cluster.identity.clusterUid)
-      for pvcNode in pvcsByCluster.getOrDefault(clusterName, @[]):
-        let instanceName = pvcNode.labelOf(LabelInstanceName)
-        if instanceName == inst.identity.instanceName:
-          inst.storage.add(StorageIdentity(
-            pvcRef: pvcNode.resourceRefOf(rkPvc),
-            instanceName: instanceName,
-            role: pvcNode.labelOf(LabelPvcRole),
-            volumeName: strField(pvcNode, "spec", "volumeName")))
-      for jobNode in jobsByCluster.getOrDefault(clusterName, @[]):
-        let jobInstance = jobNode.labelOf(LabelInstanceName)
-        let jobRole = jobNode.labelOf("cnpg.io/jobRole")
-        if jobInstance == inst.identity.instanceName and
-           jobRole in ["initdb", "join", "pg_basebackup", "recovery"]:
-          inst.bootstrapJobActive = ObservedBool(state: esObserved, value: true)
-      cluster.instances.add(inst)
-    for jobNode in jobsByCluster.getOrDefault(clusterName, @[]):
-      let jobRole = jobNode.labelOf("cnpg.io/jobRole")
-      if jobRole in ["initdb", "join", "pg_basebackup", "recovery"]:
-        cluster.instances.add(InstanceObservation(
-          identity: PodIdentity(
-            instanceName: jobNode.labelOf(LabelInstanceName),
-            podRef: jobNode.resourceRefOf(rkJob)),
-          phase: ppPending,
-          ready: ObservedBool(state: esMissing,
-            detail: "bootstrap job does not report pod readiness"),
-          instanceRoleLabel: Observed(state: esMissing,
-            detail: "bootstrap job does not carry an instance role"),
-          legacyRoleLabel: Observed(state: esMissing,
-            detail: "bootstrap job does not carry a role label"),
-          nodeName: Observed(state: esMissing,
-            detail: "bootstrap job does not report a node"),
-          ownedByCluster: Evidence(state: esObserved),
-          fenced: ObservedBool(state: esObserved, value: false),
-          bootstrapJobActive: ObservedBool(state: esObserved, value: true)))
-    let leases = leasesByCluster.getOrDefault(clusterName, @[])
-    if leases.len > 0:
-      cluster.leasePresent = ObservedBool(state: esObserved, value: true)
-      cluster.leaseHolder = Observed(state: esObserved,
-        value: leases[0].strField("spec", "holderIdentity"))
-    else:
-      cluster.leasePresent = ObservedBool(state: esMissing,
-        detail: "no primary lease was observed")
-      cluster.leaseHolder = Observed(state: esMissing,
-        detail: "no primary lease was observed")
-    collection.clusters.add(cluster)
+  let pvcState = readItems(directory / FilePvcs, ResourcePvcs)
+  collections.add(ResourceCollection(resource: ResourcePvcs,
+    state: pvcState[0], items: pvcState[1].len, detail: pvcState[2]))
+  resources.pvcs = pvcState[1]
+  if pvcState[0] == esInvalid and fatal.len == 0:
+    fatal = pvcState[2]
 
+  let jobState = readItems(directory / FileJobs, ResourceJobs)
+  collections.add(ResourceCollection(resource: ResourceJobs,
+    state: jobState[0], items: jobState[1].len, detail: jobState[2]))
+  resources.jobs = jobState[1]
+  if jobState[0] == esInvalid and fatal.len == 0:
+    fatal = jobState[2]
+
+  let leaseState = readItems(directory / FileLeases, ResourceLeases)
+  collections.add(ResourceCollection(resource: ResourceLeases,
+    state: leaseState[0], items: leaseState[1].len, detail: leaseState[2]))
+  resources.leases = leaseState[1]
+  if leaseState[0] == esInvalid and fatal.len == 0:
+    fatal = leaseState[2]
+
+  if fatal.len > 0:
+    return (false, collection, fatal)
+
+  collection.collections = collections
+  var target: ObservationTarget
+  target.allNamespaces = true
+  let normalized = normalizeObservation(resources, target)
+  for cluster in normalized:
+    var observed = cluster
+    observed.collections = collections
+    collection.clusters.add(observed)
   (true, collection, "")

@@ -2,18 +2,16 @@
 ##
 ## These tests never touch Kubernetes, PostgreSQL, S3 or the network.
 
-import std/[json, strutils]
-
 import ../../src/eaw/domain/identity
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/assessment
-import ../../src/eaw/engine/inspect
 import ../support/harness
 import ../support/factories
+import ./correction_test
 
 proc main(): int =
-  let harness = newHarness()
+  let harness = newHarness("unit")
 
   # T01 healthy three-instance topology
   let healthy = makeCluster(@[
@@ -197,7 +195,8 @@ proc main(): int =
     $roleOf(diverged, diverged.instances[1]), "DIVERGED")
 
   let failures = harness.report()
-  if failures > 0:
+  let correctionFailures = runCorrectionWitnesses()
+  if failures + correctionFailures > 0:
     quit(1)
   quit(0)
 

@@ -42,14 +42,23 @@ type
     conflictingRoleEvidence*: bool
     ownershipConflict*: bool
     missingPrimary*: bool
+    primaryUnassociated*: bool
+      ## The claimed current primary does not correspond to an observed,
+      ## owned instance (F04, C09).
     duplicateInstance*: bool
     bootstrapping*: bool
+    bootstrapUnknown*: bool
+      ## The bootstrap state could not be determined (F05).
     updating*: bool
     scaling*: bool
     transitioning*: bool
     maintenance*: bool
     hibernated*: bool
     diverged*: bool
+    terminating*: bool
+      ## At least one instance is being deleted (F07, C18).
+    fencingUnknown*: bool
+      ## The fencing evidence could not be determined (F07, C16).
     allReady*: bool
     anyNotReady*: bool
     desiredInstances*: int
@@ -126,14 +135,33 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
        inst.identity.instanceName != evidence.currentPrimary:
       evidence.conflictingRoleEvidence = true
 
-  # Bootstrap: CNPG 1.31+ uses init containers, earlier versions use Jobs.
+  # Bootstrap authority (F05). A traditional bootstrap Job is only active
+  # while it is actually executing. A completed init container is never
+  # evidence of an active bootstrap.
   for inst in cluster.instances:
     if inst.bootstrapJobActive.isKnown and inst.bootstrapJobActive.value:
       evidence.bootstrapping = true
-    for container in inst.initContainers:
-      if container in ["bootstrap", "join", "initdb", "pg_basebackup",
-                       "restore", "snapshot"]:
+    # CNPG 1.31+: the documented bootstrap init container.
+    if inst.bootstrapContainerState.isKnown:
+      let containerState = inst.bootstrapContainerState.value
+      if containerState == "running" or containerState == "waiting":
         evidence.bootstrapping = true
+      elif containerState == "terminated":
+        # A completed init container stays in the Pod specification for the
+        # whole lifetime of the Pod. It is not an active bootstrap (C14).
+        discard
+    elif inst.bootstrapEvidence.state == esUnknown or
+         inst.bootstrapEvidence.state == esConflicting:
+      evidence.bootstrapUnknown = true
+    if inst.bootstrapPending.isKnown and inst.bootstrapPending.value:
+      evidence.bootstrapping = true
+
+  # Administrative fencing authority (F07). A malformed fencing annotation
+  # is conflicting evidence, never an authoritative "unfenced" reading.
+  if cluster.fencingEvidence.state == esConflicting or
+     cluster.fencingEvidence.state == esUnavailable or
+     cluster.fencingEvidence.state == esUnknown:
+    evidence.fencingUnknown = true
 
   # Divergence is reported by the operator from CNPG 1.31 onwards.
   if cluster.divergedInstances.len > 0:
@@ -164,6 +192,25 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
     evidence.missingPrimary = true
   elif evidence.currentPrimary.len == 0:
     evidence.missingPrimary = true
+  else:
+    # Primary authority (F04). A claimed current primary must be reconciled
+    # with an actual, owned, non-terminating instance before a stable healthy
+    # lifecycle can be asserted. A nonempty string is not evidence.
+    var associated = false
+    for inst in cluster.instances:
+      if inst.identity.instanceName != evidence.currentPrimary:
+        continue
+      if inst.ownedByCluster.state != esObserved:
+        associated = false
+        break
+      associated = true
+    if not associated:
+      evidence.primaryUnassociated = true
+
+  # A terminating instance is never a stable, healthy instance (C18).
+  for inst in cluster.instances:
+    if inst.deleting.isKnown and inst.deleting.value:
+      evidence.terminating = true
 
   # Two observations of the same instance name are an identity conflict.
   var seenNames = initTable[string, bool]()
@@ -213,7 +260,14 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
       clHibernated
     elif evidence.conflictingRoleEvidence or evidence.ownershipConflict:
       clUnknown
+    elif evidence.primaryUnassociated:
+      # The claimed current primary cannot be associated with an observed
+      # instance (F04, C09).
+      clUnknown
     elif evidence.missingPrimary or evidence.duplicateInstance:
+      clUnknown
+    elif evidence.fencingUnknown:
+      # The fencing state could not be determined (F07, C16).
       clUnknown
     elif not evidence.phaseRecognized:
       clUnknown
@@ -228,7 +282,7 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
     elif evidence.maintenance:
       clMaintenance
     elif phaseText == PhasesHealthy and not evidence.anyNotReady and
-         not evidence.diverged:
+         not evidence.diverged and not evidence.terminating:
       clHealthy
     elif phaseText == PhasesHealthy:
       clDegraded
@@ -238,18 +292,25 @@ proc classifyLifecycle*(cluster: ClusterObservation): ClusterLifecycle =
 proc roleOf*(cluster: ClusterObservation, inst: InstanceObservation): InstanceRole =
   ## Derives the effective role of one instance.
   ##
-  ## A designated (target) primary keeps its target-primary role even while a
-  ## different instance is still the current primary.
+  ## Current-primary and target-primary membership are independent facts
+  ## (F04, C11). They are not competing classifications: an instance that is
+  ## both the current and the target primary is the primary, and an instance
+  ## that is only the target primary keeps the target-primary role while the
+  ## primary membership of another instance is unaffected.
   if cluster.isDiverged(inst.identity.instanceName):
     return irDiverged
   let currentPrimary =
     if cluster.currentPrimary.isKnown: cluster.currentPrimary.value else: ""
   let targetPrimary =
     if cluster.targetPrimary.isKnown: cluster.targetPrimary.value else: ""
-  if targetPrimary.len > 0 and inst.identity.instanceName == targetPrimary:
-    return irTargetPrimary
-  if currentPrimary.len > 0 and inst.identity.instanceName == currentPrimary:
+  let isCurrent = currentPrimary.len > 0 and
+    inst.identity.instanceName == currentPrimary
+  let isTarget = targetPrimary.len > 0 and
+    inst.identity.instanceName == targetPrimary
+  if isCurrent:
     return irPrimary
+  if isTarget:
+    return irTargetPrimary
   if inst.instanceRoleLabel.isKnown:
     case inst.instanceRoleLabel.value
     of "primary": return irPrimary
@@ -263,6 +324,24 @@ proc roleOf*(cluster: ClusterObservation, inst: InstanceObservation): InstanceRo
     of "unhealthy": return irUnhealthy
     else: discard
   irUnknown
+
+proc isCurrentPrimary*(cluster: ClusterObservation,
+                      inst: InstanceObservation): bool =
+  ## True when the Cluster names this instance as the current primary.
+  if not cluster.currentPrimary.isKnown:
+    return false
+  if cluster.currentPrimary.value.len == 0:
+    return false
+  cluster.currentPrimary.value == inst.identity.instanceName
+
+proc isTargetPrimary*(cluster: ClusterObservation,
+                     inst: InstanceObservation): bool =
+  ## True when the Cluster names this instance as the target primary.
+  if not cluster.targetPrimary.isKnown:
+    return false
+  if cluster.targetPrimary.value.len == 0:
+    return false
+  cluster.targetPrimary.value == inst.identity.instanceName
 
 proc `$`*(lifecycle: ClusterLifecycle): string =
   case lifecycle

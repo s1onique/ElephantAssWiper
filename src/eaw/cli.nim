@@ -3,20 +3,20 @@
 ## The CLI is a thin shell around the domain assessment. It parses arguments,
 ## invokes an adapter, and renders the result. It performs no mutation.
 
-import std/[json, strutils]
+import std/[json, strutils, times]
 
 import ./domain/identity
 import ./domain/observation
 import ./domain/lifecycle
 import ./domain/assessment
+import ./domain/normalization
 import ./engine/inspect
 import ./adapters/kubernetes
-import ./adapters/cnpg
 import ./adapters/fixtures
 
 const
   Version* = "0.1.0-dev"
-  SchemaVersion* = "eaw.observation/v1"
+  SchemaVersion* = "eaw.observation/v2"
 
 type
   ExitCode* = enum
@@ -43,7 +43,7 @@ type
     helpRequested*: bool
     versionRequested*: bool
 
-proc usage(): string =
+proc usage*(): string =
   ## The human readable usage text.
   """
 Elephant Ass Wiper v""" & Version & """
@@ -162,6 +162,10 @@ proc clusterJson*(assessment: ClusterAssessment): JsonNode =
   result["replication_status"] = %assessment.replicationStatus.healthName
   result["archive_status"] = %assessment.archiveStatus.healthName
   result["evidence_complete"] = %assessment.evidenceComplete
+  result["topology_evidence_complete"] = %assessment.topologyEvidenceComplete
+  result["replication_evidence_complete"] = %assessment.replicationEvidenceComplete
+  result["archive_evidence_complete"] = %assessment.archiveEvidenceComplete
+  result["observation_complete"] = %assessment.observationComplete
   result["desired_instances"] = %assessment.desiredInstances
   result["observed_instances"] = %assessment.observedInstances
   result["ready_instances"] = %assessment.readyInstances
@@ -231,8 +235,14 @@ proc renderHuman*(assessments: seq[ClusterAssessment],
     lines.add("Topology health:    " & assessment.topologyStatus.healthName.toUpperAscii)
     lines.add("Replication health: " & assessment.replicationStatus.healthName.toUpperAscii)
     lines.add("Archive health:     " & assessment.archiveStatus.healthName.toUpperAscii)
-    lines.add("Evidence:           " &
-      (if assessment.evidenceComplete: "COMPLETE" else: "PARTIAL"))
+    lines.add("Topology evidence:  " &
+      (if assessment.topologyEvidenceComplete: "COMPLETE" else: "PARTIAL"))
+    lines.add("Replication evidence: " &
+      (if assessment.replicationEvidenceComplete: "COMPLETE" else: "PARTIAL"))
+    lines.add("Archive evidence:   " &
+      (if assessment.archiveEvidenceComplete: "COMPLETE" else: "PARTIAL"))
+    lines.add("Observation:        " &
+      (if assessment.observationComplete: "COMPLETE" else: "PARTIAL"))
     lines.add("Verdict:            " & assessment.verdict.verdictName.toUpperAscii)
     lines.add("")
   if warnings.len > 0:
@@ -247,14 +257,29 @@ proc renderHuman*(assessments: seq[ClusterAssessment],
     lines.add("")
   lines.join("\n")
 
-proc collectLive*(request: InspectRequest): (bool, ClusterCollection, string) =
+proc nowTimestamp*(): string =
+  ## The current UTC time in RFC3339 form.
+  ##
+  ## The domain never reads a clock. The timestamp is captured here, at the
+  ## boundary of the observation, so that a live observation always carries
+  ## its acquisition time (C22).
+  utc(now()).format("yyyy-MM-dd'T'HH:mm:ss'Z'")
+
+proc collectLive*(request: InspectRequest):
+                (bool, ClusterCollection, string, ExitCode) =
   ## Collects a live observation using the bounded kubectl adapter.
   ##
   ## Permission denied, a transport failure, a malformed response and an
   ## unsupported API are never interpreted as an empty collection.
+  ##
+  ## The namespace scope is applied consistently to every supporting
+  ## collection: ``-A`` spans every namespace, an explicit namespace
+  ## restricts it and the default resolves to the context namespace. The
+  ## scope is never silently expanded (F03, C07, C08).
   var config: KubectlConfig
   config.contextName = request.contextName
   config.namespace = request.namespace
+  config.allNamespaces = request.allNamespaces
   let adapter = newKubernetesAdapter(config)
 
   let (clusterOutcome, clusterNodes) = adapter.listClusters()
@@ -263,106 +288,80 @@ proc collectLive*(request: InspectRequest): (bool, ClusterCollection, string) =
     discard
   of coForbidden:
     return (false, ClusterCollection(),
-      "access to CNPG clusters was forbidden by the API server")
+      "access to CNPG clusters was forbidden by the API server",
+      ecObservationIncomplete)
   of coUnsupported:
+    # An unsupported API preserves the documented exit code 5 (F11, C23).
     return (false, ClusterCollection(),
-      "the CNPG cluster API is not available in this cluster")
+      "the CNPG cluster API is not available in this cluster",
+      ecUnsupported)
   of coDeadlineExceeded:
     return (false, ClusterCollection(),
-      "the collection deadline was exceeded")
+      "the collection deadline was exceeded", ecObservationIncomplete)
   of coInvalidJson:
     return (false, ClusterCollection(),
-      "the API server returned a malformed response")
+      "the API server returned a malformed response", ecObservationIncomplete)
   of coUnavailable:
     return (false, ClusterCollection(),
-      "the Kubernetes API server could not be reached")
+      "the Kubernetes API server could not be reached", ecObservationIncomplete)
   else:
     return (false, ClusterCollection(),
-      "the CNPG clusters could not be collected")
+      "the CNPG clusters could not be collected", ecObservationIncomplete)
 
   var collection: ClusterCollection
   collection.source = skKubernetes
   collection.contextName = request.contextName
+  collection.observedAt = nowTimestamp()
+
+  var resources: CollectedResources
+  resources.clusters = clusterNodes
+  var collections: seq[ResourceCollection] = @[]
+  collections.add(ResourceCollection(resource: "clusters",
+    state: esObserved, items: clusterNodes.len))
 
   let (podOutcome, podNodes) = adapter.listNamespaced("pods")
-  let (pvcOutcome, pvcNodes) = adapter.listNamespaced("persistentvolumeclaims")
+  resources.pods = podNodes
+  collections.add(ResourceCollection(resource: "pods",
+    state: adapter.evidenceState(podOutcome), items: podNodes.len,
+    detail: adapter.outcomeDetail(podOutcome, "pods")))
+
+  let (pvcOutcome, pvcNodes) =
+    adapter.listNamespaced("persistentvolumeclaims")
+  resources.pvcs = pvcNodes
+  collections.add(ResourceCollection(resource: "persistentvolumeclaims",
+    state: adapter.evidenceState(pvcOutcome), items: pvcNodes.len,
+    detail: adapter.outcomeDetail(pvcOutcome, "persistent volume claims")))
+
   let (jobOutcome, jobNodes) = adapter.listNamespaced("jobs")
+  resources.jobs = jobNodes
+  collections.add(ResourceCollection(resource: "jobs",
+    state: adapter.evidenceState(jobOutcome), items: jobNodes.len,
+    detail: adapter.outcomeDetail(jobOutcome, "jobs")))
+
   let (leaseOutcome, leaseNodes) = adapter.listNamespaced("leases")
+  resources.leases = leaseNodes
+  collections.add(ResourceCollection(resource: "leases",
+    state: adapter.evidenceState(leaseOutcome), items: leaseNodes.len,
+    detail: adapter.outcomeDetail(leaseOutcome, "leases")))
 
-  for node in clusterNodes:
-    var cluster = node.clusterObservationFrom()
-    let clusterName = cluster.identity.name
-    let clusterUid = cluster.identity.clusterUid
-    for podNode in podNodes:
-      if podNode.labelOf(LabelCluster) != clusterName:
-        continue
-      var inst = podNode.instanceObservationFrom(clusterUid)
-      for pvcNode in pvcNodes:
-        if pvcNode.labelOf(LabelCluster) != clusterName:
-          continue
-        if pvcNode.labelOf(LabelInstanceName) == inst.identity.instanceName:
-          inst.storage.add(StorageIdentity(
-            pvcRef: pvcNode.resourceRefOf(rkPvc),
-            instanceName: pvcNode.labelOf(LabelInstanceName),
-            role: pvcNode.labelOf(LabelPvcRole),
-            volumeName: pvcNode.strField("spec", "volumeName")))
-      for jobNode in jobNodes:
-        if jobNode.labelOf(LabelCluster) != clusterName:
-          continue
-        if jobNode.labelOf(LabelInstanceName) == inst.identity.instanceName and
-           jobNode.labelOf("cnpg.io/jobRole") in
-             ["initdb", "join", "pg_basebackup", "recovery"]:
-          inst.bootstrapJobActive = ObservedBool(state: esObserved, value: true)
-      cluster.instances.add(inst)
-    for jobNode in jobNodes:
-      if jobNode.labelOf(LabelCluster) != clusterName:
-        continue
-      if jobNode.labelOf("cnpg.io/jobRole") in
-           ["initdb", "join", "pg_basebackup", "recovery"]:
-        cluster.instances.add(InstanceObservation(
-          identity: PodIdentity(
-            instanceName: jobNode.labelOf(LabelInstanceName),
-            podRef: jobNode.resourceRefOf(rkJob)),
-          phase: ppPending,
-          ready: ObservedBool(state: esMissing,
-            detail: "bootstrap job does not report pod readiness"),
-          instanceRoleLabel: Observed(state: esMissing,
-            detail: "bootstrap job does not carry an instance role"),
-          legacyRoleLabel: Observed(state: esMissing,
-            detail: "bootstrap job does not carry a role label"),
-          nodeName: Observed(state: esMissing,
-            detail: "bootstrap job does not report a node"),
-          ownedByCluster: Evidence(state: esObserved),
-          fenced: ObservedBool(state: esObserved, value: false),
-          bootstrapJobActive: ObservedBool(state: esObserved, value: true)))
-    for leaseNode in leaseNodes:
-      if leaseNode.labelOf(LabelCluster) == clusterName:
-        cluster.leasePresent = ObservedBool(state: esObserved, value: true)
-        cluster.leaseHolder = Observed(state: esObserved,
-          value: leaseNode.strField("spec", "holderIdentity"))
-    collection.clusters.add(cluster)
+  collection.collections = collections
 
-  for (outcome, label) in [(podOutcome, "pods"), (pvcOutcome, "persistent volume claims"),
-                            (jobOutcome, "jobs"), (leaseOutcome, "leases")]:
-    case outcome
-    of coForbidden:
-      collection.warnings.add("collection of " & label &
-        " was forbidden; evidence is unavailable")
-    of coUnsupported:
-      collection.warnings.add("the " & label &
-        " API is not available; evidence is unsupported")
-    of coDeadlineExceeded:
-      collection.warnings.add("collection of " & label &
-        " exceeded the deadline; evidence is incomplete")
-    of coInvalidJson:
-      collection.warnings.add("collection of " & label &
-        " returned a malformed response")
-    of coUnavailable:
-      collection.warnings.add("collection of " & label &
-        " failed; the API server could not be reached")
-    else:
-      discard
-  (true, collection, "")
+  var target: ObservationTarget
+  target.namespace = request.namespace
+  target.allNamespaces = request.allNamespaces
+  let normalized = normalizeObservation(resources, target)
+  for cluster in normalized:
+    var observed = cluster
+    observed.collections = collections
+    collection.clusters.add(observed)
+
+  # A supporting collection that failed is a warning with an authority, not
+  # an empty collection. It is preserved in the typed outcome above.
+  for entry in collections:
+    if entry.state != esObserved:
+      collection.warnings.add("the " & entry.resource & " collection is " &
+        $entry.state & ": " & entry.detail)
+  (true, collection, "", ecSuccess)
 
 proc runList*(parsed: ParsedArgs): int =
   ## Implements ``eaw list``.
@@ -379,10 +378,10 @@ proc runList*(parsed: ParsedArgs): int =
       return int(ecInvalidArguments)
     collection = loaded
   else:
-    let (ok, loaded, err) = collectLive(request)
+    let (ok, loaded, err, code) = collectLive(request)
     if not ok:
       stderr.writeLine("eaw: " & err)
-      return int(ecObservationIncomplete)
+      return int(code)
     collection = loaded
 
   var assessments: seq[ClusterAssessment] = @[]
@@ -402,6 +401,11 @@ proc runList*(parsed: ParsedArgs): int =
     stdout.writeLine(renderHuman(assessments, collection.warnings, @[]))
   if assessments.len == 0:
     return int(ecNotFound)
+  # A supporting collection that failed makes the listing incomplete. The
+  # command must not report success while its evidence is partial (F11).
+  for assessment in assessments:
+    if not assessment.topologyEvidenceComplete:
+      return int(ecObservationIncomplete)
   int(ecSuccess)
 
 proc runInspect*(parsed: ParsedArgs): int =
@@ -422,10 +426,10 @@ proc runInspect*(parsed: ParsedArgs): int =
       return int(ecInvalidArguments)
     collection = loaded
   else:
-    let (ok, loaded, err) = collectLive(request)
+    let (ok, loaded, err, code) = collectLive(request)
     if not ok:
       stderr.writeLine("eaw: " & err)
-      return int(ecObservationIncomplete)
+      return int(code)
     collection = loaded
 
   let outcome = runInspect(request, collection)

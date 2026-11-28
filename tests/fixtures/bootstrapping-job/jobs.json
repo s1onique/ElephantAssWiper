@@ -16,7 +16,16 @@
           "cnpg.io/cluster": "elephant",
           "cnpg.io/instanceName": "elephant-2",
           "cnpg.io/jobRole": "join"
-        }
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "elephant",
+            "uid": "uid-cluster-elephant",
+            "controller": true
+          }
+        ]
       },
       "spec": {},
       "status": {

@@ -13,6 +13,12 @@ import ./identity
 type
   EvidenceState* = enum
     ## The state of a single piece of evidence.
+    ##
+    ## ``esUnobserved`` is the first member on purpose: Nim zero-initialises
+    ## object fields, so a value that was never constructed must never be
+    ## mistaken for an observed reading (F01). Unknown is not healthy.
+    esUnobserved
+      ## The evidence was never collected. This is the safe default.
     esObserved
       ## The evidence was collected and understood.
     esMissing
@@ -23,6 +29,13 @@ type
       ## The evidence could not be collected (transport, permissions, timeout).
     esConflicting
       ## Two sources disagree about the same fact.
+    esUnknown
+      ## The evidence could not be determined. The capability or contract
+      ## that would explain it is not known. This is distinct from
+      ## ``esUnobserved``: the evidence was sought but not determinable.
+    esInvalid
+      ## The collected payload did not have the expected structure. A wrong
+      ## type is never an observed zero, an empty string or false (C05).
 
   Evidence* = object
     ## A single observation together with the state of that observation.
@@ -76,6 +89,20 @@ type
     initContainers*: seq[string]
       ## Names of init containers, used for bootstrap detection on CNPG 1.31+.
     bootstrapJobActive*: ObservedBool
+    isCurrentPrimary*: ObservedBool
+      ## Whether the Cluster names this instance as the current primary.
+      ## This is an independent fact, not a classification (F04).
+    isTargetPrimary*: ObservedBool
+      ## Whether the Cluster names this instance as the target primary.
+      ## This is an independent fact, not a classification (F04).
+    bootstrapPending*: ObservedBool
+      ## The ``cnpg.io/bootstrapPending`` annotation (CNPG 1.31+).
+    bootstrapContainerState*: Observed
+      ## The execution state of the ``bootstrap-instance`` init container.
+    bootstrapEvidence*: Evidence
+      ## The overall bootstrap determination for this instance.
+    deleting*: ObservedBool
+      ## Whether the Pod carries a deletion timestamp.
     restartCount*: int
     deletionTimestampPresent*: bool
 
@@ -99,6 +126,22 @@ type
     leaseHolder*: Observed
     instanceStatus*: Table[string, string]
     collectionErrors*: seq[string]
+    collections*: seq[ResourceCollection]
+      ## The typed outcome of every supporting collection performed for this
+      ## cluster. A failed collection is never an empty collection (F02).
+    fencingEvidence*: Evidence
+      ## The authority of the administrative fencing information (F07).
+    fencingWildcard*: ObservedBool
+      ## Whether administrative fencing applies to every instance.
+    divergenceEvidence*: Evidence
+      ## The authority of the native divergence detection. The absence of
+      ## diverged instances is not the absence of the capability (F07).
+    leaseEvidence*: Evidence
+      ## The authority of the primary Lease observation.
+    reconciledGenerationEvidence*: Evidence
+      ## The authority of the reconciliation generation observation.
+    capabilities*: seq[CapabilitySupport]
+      ## The support level of every optional CNPG capability (F07).
 
   ClusterCollection* = object
     ## A set of clusters observed in a single collection round.
@@ -107,9 +150,63 @@ type
     contextName*: string
     observedAt*: string
     warnings*: seq[string]
+    collections*: seq[ResourceCollection]
+      ## The typed outcome of every resource collection performed.
+      ## A collection that could not be performed is never an empty
+      ## collection; the authority of the evidence is preserved here (F02).
+
+  ResourceCollection* = object
+    ## The typed outcome of a single resource collection.
+    resource*: string
+      ## The Kubernetes resource that was collected, e.g. ``pods``.
+    state*: EvidenceState
+      ## ``esObserved`` for a successful collection, including an empty one.
+      ## Anything else means the evidence is not authoritative.
+    items*: int
+      ## The number of items returned by a successful collection.
+    detail*: string
+      ## A short, sanitized explanation of a non-observed outcome.
+
+  CapabilityLevel* = enum
+    ## The support level of an optional CNPG capability (F07).
+    csSupported
+      ## The capability is present in the deployed operator contract.
+    csUnsupported
+      ## The capability is documented as absent from the deployed contract.
+    csUnknown
+      ## The capability could not be determined. It is never reported as
+      ## supported or unsupported.
+
+  CapabilitySupport* = object
+    ## The support level of one named capability.
+    capability*: string
+    support*: CapabilityLevel
+    detail*: string
+      ## A short, sanitized explanation.
+
+proc collectionState*(collections: seq[ResourceCollection],
+                      resource: string): EvidenceState =
+  ## Returns the state of one named collection.
+  ##
+  ## An unknown collection is reported as ``esUnobserved``: the absence of a
+  ## record is not evidence of an empty collection.
+  for entry in collections:
+    if entry.resource == resource:
+      return entry.state
+  esUnobserved
+
+proc collectionComplete*(collections: seq[ResourceCollection]): bool =
+  ## True only when every recorded collection succeeded.
+  for entry in collections:
+    if entry.state != esObserved:
+      return false
+  true
 
 proc observed*(value: string): Observed =
   Observed(state: esObserved, value: value)
+
+proc unobserved*(detail = "the evidence was never collected"): Observed =
+  Observed(state: esUnobserved, detail: detail)
 
 proc missing*(detail = "not reported"): Observed =
   Observed(state: esMissing, detail: detail)
@@ -134,11 +231,14 @@ proc observed*(value: string, detail: string): Observed =
 
 proc `$`*(state: EvidenceState): string =
   case state
+  of esUnobserved: "unobserved"
   of esObserved: "observed"
   of esMissing: "missing"
   of esUnsupported: "unsupported"
   of esUnavailable: "unavailable"
   of esConflicting: "conflicting"
+  of esUnknown: "unknown"
+  of esInvalid: "invalid"
 
 proc `$`*(phase: PodPhase): string =
   case phase
@@ -177,10 +277,26 @@ proc instanceNames*(cluster: ClusterObservation): seq[InstanceName] =
     result.add(inst.identity.instanceName)
 
 proc hasFenced*(cluster: ClusterObservation, name: InstanceName): bool =
+  ## True when the instance is covered by administrative fencing.
+  ##
+  ## A wildcard fencing annotation applies to every instance (C17).
+  if cluster.fencingWildcard.isKnown and cluster.fencingWildcard.value:
+    return true
   for fenced in cluster.fencedInstances:
     if fenced == name:
       return true
   false
+
+proc capabilityLevel*(cluster: ClusterObservation,
+                      capability: string): CapabilityLevel =
+  ## Returns the support level of one capability.
+  ##
+  ## An unknown capability is ``csUnknown``: the absence of an entry is not
+  ## evidence of an unsupported capability (F07, C20).
+  for entry in cluster.capabilities:
+    if entry.capability == capability:
+      return entry.support
+  csUnknown
 
 proc isDiverged*(cluster: ClusterObservation, name: InstanceName): bool =
   for diverged in cluster.divergedInstances:

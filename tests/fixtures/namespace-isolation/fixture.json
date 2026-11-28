@@ -1,0 +1,4 @@
+{
+  "observedAt": "2026-01-01T00:00:00Z",
+  "description": "Two same-name CNPG clusters in different namespaces with distinct UIDs."
+}

@@ -1,0 +1,118 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "postgres-1",
+        "namespace": "production",
+        "uid": "uid-pvc-p1",
+        "resourceVersion": "300",
+        "labels": {
+          "cnpg.io/cluster": "postgres",
+          "cnpg.io/instanceName": "postgres-1",
+          "cnpg.io/pvcRole": "PG_DATA"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-production",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "volumeName": "pv-postgres-1"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "postgres-2",
+        "namespace": "production",
+        "uid": "uid-pvc-p2",
+        "resourceVersion": "300",
+        "labels": {
+          "cnpg.io/cluster": "postgres",
+          "cnpg.io/instanceName": "postgres-2",
+          "cnpg.io/pvcRole": "PG_DATA"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-production",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "volumeName": "pv-postgres-2"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "postgres-1",
+        "namespace": "testing",
+        "uid": "uid-pvc-t1",
+        "resourceVersion": "300",
+        "labels": {
+          "cnpg.io/cluster": "postgres",
+          "cnpg.io/instanceName": "postgres-1",
+          "cnpg.io/pvcRole": "PG_DATA"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-testing",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "volumeName": "pv-postgres-1"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "PersistentVolumeClaim",
+      "metadata": {
+        "name": "postgres-2",
+        "namespace": "testing",
+        "uid": "uid-pvc-t2",
+        "resourceVersion": "300",
+        "labels": {
+          "cnpg.io/cluster": "postgres",
+          "cnpg.io/instanceName": "postgres-2",
+          "cnpg.io/pvcRole": "PG_DATA"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-testing",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "volumeName": "pv-postgres-2"
+      }
+    }
+  ]
+}

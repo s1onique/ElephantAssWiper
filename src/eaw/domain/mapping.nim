@@ -7,8 +7,9 @@
 
 import std/[json, strutils, tables]
 
-import ../domain/identity
-import ../domain/observation
+import ./identity
+import ./observation
+import ./compatibility
 
 const
   LabelCluster* = "cnpg.io/cluster"
@@ -50,6 +51,15 @@ proc boolField(node: JsonNode, path: varargs[string]): bool =
     current.getBool
   else:
     false
+
+proc intEvidenceState(node: JsonNode): EvidenceState =
+  ## The evidence state of an integer shaped field.
+  ##
+  ## A field of the wrong type is invalid evidence. It must never become an
+  ## observed zero (C05, F02).
+  if node.kind != JInt:
+    return esInvalid
+  esObserved
 
 proc intField(node: JsonNode, path: varargs[string]): int =
   ## Reads a nested integer field, returning 0 when absent.
@@ -117,24 +127,63 @@ proc ownerInfo(node: JsonNode): (string, string, string) =
               strField(owner, "name"))
   ("", "", "")
 
-proc parseFencedInstances*(value: string): seq[string] =
+proc parseFencedInstances*(value: string): (seq[string], bool, bool) =
   ## Parses the ``cnpg.io/fencedInstances`` annotation.
   ##
-  ## The annotation holds a JSON list of instance names. A malformed value is
-  ## treated as an empty list rather than as a fatal error, but the caller
-  ## records it as an observation warning.
+  ## The annotation holds a JSON list of instance names. The wildcard form
+  ## ``["*"]`` fences every instance of the cluster (C17).
+  ##
+  ## A malformed value is NOT an empty list: that would silently report every
+  ## instance as unfenced. The malformed value is reported as conflicting
+  ## evidence instead (F07, C16, A19).
+  ##
+  ## The three results are (instances, wildcard, wellFormed).
   if value.len == 0:
-    return @[]
+    return (@[], false, true)
   try:
     let node = parseJson(value)
     if node.kind != JArray:
-      return @[]
+      return (@[], false, false)
+    var names: seq[string] = @[]
+    var wildcard = false
     for item in node.items:
-      if item.kind == JString:
-        result.add(item.getStr)
+      if item.kind != JString:
+        return (@[], false, false)
+      let name = item.getStr
+      if name == "*":
+        wildcard = true
+      names.add name
+    (names, wildcard, true)
   except JsonParsingError:
-    discard
-  result
+    (@[], false, false)
+
+proc initContainerState*(node: JsonNode, containerName: string): Observed =
+  ## Reads the execution state of a named init container.
+  ##
+  ## A completed init container is not evidence of an active bootstrap (F05,
+  ## C14). The container is only reported as running or pending while it is
+  ## actually executing.
+  if node.kind != JObject or not node.hasKey("status"):
+    return Observed(state: esMissing, detail: "pod status was not reported")
+  if not node["status"].hasKey("initContainerStatuses"):
+    return Observed(state: esMissing,
+      detail: "init container statuses were not reported")
+  for entry in node["status"]["initContainerStatuses"].items:
+    if strField(entry, "name") != containerName:
+      continue
+    if not entry.hasKey("state"):
+      return Observed(state: esMissing,
+        detail: "the init container state was not reported")
+    let stateNode = entry["state"]
+    if stateNode.kind != JObject:
+      return Observed(state: esInvalid,
+        detail: "the init container state is malformed")
+    for key in stateNode.keys:
+      if key.len > 0:
+        return Observed(state: esObserved, value: key)
+    return Observed(state: esMissing,
+      detail: "the init container state was not reported")
+  Observed(state: esMissing, detail: "the init container was not reported")
 
 proc clusterObservationFrom*(node: JsonNode): ClusterObservation =
   ## Maps a CNPG Cluster object onto the domain observation.
@@ -162,11 +211,14 @@ proc clusterObservationFrom*(node: JsonNode): ClusterObservation =
 
   # Reported status.
   if node.kind == JObject and node.hasKey("status"):
+    # A wrongly typed field is invalid evidence, never an observed zero
+    # (C05, F02).
     if node["status"].hasKey("instances"):
-      cluster.statusInstances = ObservedInt(state: esObserved,
-        value: intField(node, "status", "instances"))
+      cluster.statusInstances = ObservedInt(state: intEvidenceState(
+        node["status"]["instances"]), value: intField(node, "status", "instances"))
     if node["status"].hasKey("readyInstances"):
-      cluster.readyInstances = ObservedInt(state: esObserved,
+      cluster.readyInstances = ObservedInt(state: intEvidenceState(
+        node["status"]["readyInstances"]),
         value: intField(node, "status", "readyInstances"))
     if node["status"].hasKey("phase"):
       cluster.phase = Observed(state: esObserved,
@@ -207,9 +259,51 @@ proc clusterObservationFrom*(node: JsonNode): ClusterObservation =
   else:
     cluster.hibernated = ObservedBool(state: esObserved, value: false)
 
-  # Fencing.
-  cluster.fencedInstances = parseFencedInstances(
-    annotationOf(node, AnnotationFencedInstances))
+  # Fencing. A malformed annotation is conflicting evidence, never an
+  # authoritative "no instance is fenced" (F07, C16).
+  let fencingValue = annotationOf(node, AnnotationFencedInstances)
+  let (fencedNames, fencingWildcard, fencingWellFormed) =
+    parseFencedInstances(fencingValue)
+  cluster.fencedInstances = fencedNames
+  cluster.fencingWildcard = ObservedBool(state: esObserved,
+    value: fencingWildcard)
+  if fencingValue.len == 0:
+    cluster.fencingEvidence = Evidence(state: esObserved,
+      detail: "no instance is administratively fenced")
+  elif fencingWellFormed:
+    cluster.fencingEvidence = Evidence(state: esObserved)
+  else:
+    cluster.fencingEvidence = Evidence(state: esConflicting,
+      detail: "the fenced instances annotation is malformed")
+
+  # Native divergence detection is a capability. Its absence is not the
+  # absence of diverged instances (F07, C20).
+  let divergenceCapability = capabilityForVersion(cluster.identity.operatorVersion,
+    CapabilityDivergence)
+  cluster.capabilities.add(divergenceCapability)
+  cluster.divergenceEvidence =
+    if divergenceCapability.support == csSupported:
+      Evidence(state: esObserved)
+    elif divergenceCapability.support == csUnsupported:
+      Evidence(state: esUnsupported,
+        detail: "the deployed operator does not report divergence natively")
+    else:
+      Evidence(state: esUnknown,
+        detail: "the divergence detection capability is unknown")
+
+  # The reconciliation generation is only authoritative when the operator
+  # reported it (F07).
+  if node.kind == JObject and node.hasKey("status") and
+     node["status"].hasKey("observedGeneration"):
+    cluster.reconciledGenerationEvidence = Evidence(state: esObserved)
+  else:
+    cluster.reconciledGenerationEvidence = Evidence(state: esMissing,
+      detail: "status.observedGeneration was not reported")
+
+  # The primary Lease capability depends on the deployed operator contract.
+  let leaseCapability = capabilityForVersion(cluster.identity.operatorVersion,
+    CapabilityPrimaryLease)
+  cluster.capabilities.add(leaseCapability)
 
   # Instance status roll-up reported by the operator.
   if node.kind == JObject and node.hasKey("status"):
@@ -271,14 +365,36 @@ proc instanceObservationFrom*(node: JsonNode,
       detail: "pod owner reference does not match the observed cluster")
 
   inst.fenced = ObservedBool(state: esObserved, value: false)
+
+  # The Pod deletion timestamp. A terminating instance is never a stable,
+  # healthy instance (F07, C18).
+  if node.kind == JObject and node.hasKey("metadata") and
+     node["metadata"].hasKey("deletionTimestamp"):
+    let deletion = strField(node, "metadata", "deletionTimestamp")
+    inst.deleting = ObservedBool(state: esObserved, value: deletion.len > 0)
+    inst.deletionTimestampPresent = deletion.len > 0
+  else:
+    inst.deleting = ObservedBool(state: esObserved, value: false)
+    inst.deletionTimestampPresent = false
+
+  # Only init containers are bootstrap evidence. Regular and ephemeral
+  # containers are not (F05).
   if node.kind == JObject and node.hasKey("spec"):
     if node["spec"].hasKey("initContainers"):
       for container in node["spec"]["initContainers"].items:
         inst.initContainers.add(strField(container, "name"))
-    if node["spec"].hasKey("containers"):
-      for container in node["spec"]["containers"].items:
-        inst.initContainers.add(strField(container, "name"))
-    if node["spec"].hasKey("ephemeralContainers"):
-      for container in node["spec"]["ephemeralContainers"].items:
-        inst.initContainers.add(strField(container, "name"))
+
+  # CNPG 1.31+ bootstrap evidence: the documented init container name plus
+  # the bootstrap pending annotation (F05, C15).
+  inst.bootstrapContainerState =
+    initContainerState(node, BootstrapInitContainerName)
+  let pending = annotationOf(node, AnnotationBootstrapPending)
+  if pending.len > 0:
+    inst.bootstrapPending = ObservedBool(state: esObserved,
+      value: pending.toLowerAscii == "true")
+  else:
+    inst.bootstrapPending = ObservedBool(state: esMissing,
+      detail: "the bootstrap pending annotation was not reported")
+  inst.bootstrapEvidence = Evidence(state: esMissing,
+    detail: "no bootstrap evidence was reported")
   inst

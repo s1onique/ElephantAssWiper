@@ -1,0 +1,58 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "coordination.k8s.io/v1",
+      "kind": "Lease",
+      "metadata": {
+        "name": "postgres",
+        "namespace": "production",
+        "uid": "uid-lease-p",
+        "resourceVersion": "400",
+        "labels": {
+          "cnpg.io/cluster": "postgres"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-production",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "holderIdentity": "postgres-1"
+      }
+    },
+    {
+      "apiVersion": "coordination.k8s.io/v1",
+      "kind": "Lease",
+      "metadata": {
+        "name": "postgres",
+        "namespace": "testing",
+        "uid": "uid-lease-t",
+        "resourceVersion": "400",
+        "labels": {
+          "cnpg.io/cluster": "postgres"
+        },
+        "ownerReferences": [
+          {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "postgres",
+            "uid": "uid-cluster-testing",
+            "controller": true,
+            "blockOwnerDeletion": true
+          }
+        ]
+      },
+      "spec": {
+        "holderIdentity": "postgres-1"
+      }
+    }
+  ]
+}

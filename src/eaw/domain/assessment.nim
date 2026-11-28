@@ -52,7 +52,20 @@ type
     topologyStatus*: HealthStatus
     replicationStatus*: HealthStatus
     archiveStatus*: HealthStatus
+    topologyEvidenceComplete*: bool
+      ## The Kubernetes topology evidence was completely collected.
+    replicationEvidenceComplete*: bool
+      ## The PostgreSQL replication evidence was completely collected.
+      ## M0 collects no PostgreSQL telemetry, so this is never true.
+    archiveEvidenceComplete*: bool
+      ## The WAL archive evidence was completely collected.
+      ## M0 collects no archive telemetry, so this is never true.
+    observationComplete*: bool
+      ## Every piece of evidence required for a full health assessment was
+      ## collected. Without PostgreSQL telemetry this is never true (F02).
     evidenceComplete*: bool
+      ## Deprecated alias of ``topologyEvidenceComplete``. Retained for the
+      ## observation schema; it never implies overall completeness.
     desiredInstances*: int
     observedInstances*: int
     readyInstances*: int
@@ -164,30 +177,45 @@ proc assess*(cluster: ClusterObservation): ClusterAssessment =
     instAssessment.ownedByCluster = inst.ownedByCluster.state
     assessment.instances.add(instAssessment)
 
-  # Evidence completeness: every observed instance must carry a known
-  # readiness and an owned-by-cluster determination, and the cluster must
-  # carry an identity. Missing evidence is never silently healthy.
-  var evidenceComplete = cluster.identity.clusterUid.len > 0
-  if not evidenceComplete:
+  # Evidence completeness. The topology dimension covers the Kubernetes
+  # evidence that M0 actually collects. The replication and archive
+  # dimensions require PostgreSQL telemetry, which M0 does not collect, so
+  # they are never complete. The overall observation completeness is
+  # therefore never true in M0 (F02, C21).
+  var topologyComplete = cluster.identity.clusterUid.len > 0
+  if not topologyComplete:
     assessment.findings.add("cluster identity (UID) was not observed")
   for inst in cluster.instances:
     if not inst.ready.isKnown:
-      evidenceComplete = false
+      topologyComplete = false
       assessment.findings.add("instance " & inst.identity.instanceName &
         " has no observed readiness condition")
     if inst.ownedByCluster.state != esObserved:
-      evidenceComplete = false
+      topologyComplete = false
       assessment.findings.add("instance " & inst.identity.instanceName &
         " has no conclusive ownership evidence")
   if cluster.currentPrimary.state != esObserved:
-    evidenceComplete = false
+    topologyComplete = false
     if cluster.currentPrimary.state == esConflicting:
       assessment.findings.add("current primary identity is conflicting")
     elif cluster.currentPrimary.state == esMissing:
       assessment.findings.add("current primary identity is missing")
+    elif cluster.currentPrimary.state == esUnobserved:
+      assessment.findings.add("current primary identity was never collected")
     else:
       assessment.findings.add("current primary identity could not be collected")
-  assessment.evidenceComplete = evidenceComplete
+  # A supporting collection that could not be performed is not an empty
+  # collection: the topology evidence is incomplete.
+  for entry in cluster.collections:
+    if entry.state != esObserved:
+      topologyComplete = false
+      assessment.findings.add("the " & entry.resource & " collection is " &
+        $entry.state)
+  assessment.topologyEvidenceComplete = topologyComplete
+  assessment.replicationEvidenceComplete = false
+  assessment.archiveEvidenceComplete = false
+  assessment.observationComplete = false
+  assessment.evidenceComplete = topologyComplete
 
   # Findings that reflect an unhealthy but not unknown situation.
   for inst in cluster.instances:
@@ -204,12 +232,17 @@ proc assess*(cluster: ClusterObservation): ClusterAssessment =
     assessment.warnings.add(err)
 
   # Verdict derivation. Unknown never becomes healthy.
+  #
+  # A healthy verdict requires every health dimension to be healthy and every
+  # evidence dimension to be complete. Because M0 collects no PostgreSQL
+  # telemetry, the overall observation completeness is never true, so the
+  # healthy verdict is never reachable in M0 (F02, C21).
   assessment.verdict =
     if lifecycle == clUnknown:
       avUnknown
     elif lifecycle == clHealthy:
       if topology == hsHealthy and replication == hsHealthy and
-         archive == hsHealthy and assessment.evidenceComplete:
+         archive == hsHealthy and assessment.observationComplete:
         avHealthy
       else:
         avInvestigationRequired

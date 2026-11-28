@@ -71,11 +71,23 @@ healthy:
   "replication_status": "unknown",
   "archive_status": "unknown",
   "verdict": "investigation_required",
-  "evidence_complete": false
+  "topology_evidence_complete": true,
+  "replication_evidence_complete": false,
+  "archive_evidence_complete": false,
+  "observation_complete": false
 }
 ```
 
-The output never exaggerates the extent of the observed evidence.
+The output never exaggerates the extent of the observed evidence. The
+completeness is reported per dimension, because a successful Kubernetes
+topology inspection says nothing about the PostgreSQL telemetry that M0
+does not collect. `observation_complete` is therefore never `true` in M0:
+the overall health of a cluster cannot be asserted without replication and
+archive telemetry.
+
+The observation schema is `eaw.observation/v2`. It was bumped from `v1`
+because the completeness dimensions are new and the exit-code contract now
+distinguishes an unsupported contract (5) from an incomplete observation (4).
 
 ## Documentation
 

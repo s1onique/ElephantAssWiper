@@ -6,6 +6,9 @@
 
 import std/[os, strutils]
 
+import ../tests/support/registry
+import ../src/eaw/adapters/digest
+
 const
   MaxSourceLines* = 500
     ## ENG-03: maximum physical lines per handwritten source or test file.
@@ -13,16 +16,15 @@ const
   ScannedExtensions* = @[".nim"]
     ## Only Nim sources are subject to the source-length gate.
 
-  RequiredWitnesses* = [
-    "T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09",
-    "T10", "T11", "T12", "T13", "T14", "T15", "T16", "T17", "T18",
-    "T19", "T20", "T21", "T22", "T23", "T24", "T25", "T26", "T27",
-    "T28", "T29", "T30"
-  ]
-    ## Every mandatory witness must be present in the test sources.
-
   ScannedRoots* = @["src", "tests", "tools"]
     ## The directories scanned by the source-length gate.
+
+  LicenseFile* = "LICENSE"
+    ## The upstream license file that must be preserved verbatim.
+
+  LicenseDigest* = "307c6257a17d9d9c7f0a0d5d321fc1606fa53ef1e9da305b0d3012218f63393c"
+    ## The expected SHA-256 digest of the preserved license. An empty digest
+    ## disables the identity check, but the presence check still applies.
 
   ForbiddenRuntimePatterns* = @["python3 ", "python ", "node --", "node -",
                                "cargo build", "cargo run", "go run",
@@ -44,13 +46,18 @@ type
     rule*: string
     detail*: string
 
-proc countLines(path: string): int =
+proc countLines(path: string): (int, bool) =
   ## Counts the physical lines of a file.
+  ##
+  ## The second result reports whether the file could be read. A mandatory
+  ## input that cannot be read must fail the gate closed (F19, A15).
   try:
+    var count = 0
     for _ in lines(path):
-      inc result
+      inc count
+    (count, true)
   except CatchableError:
-    return -1
+    (-1, false)
 
 proc collectSources(root: string): seq[string] =
   ## Collects the Nim sources under a directory.
@@ -63,9 +70,16 @@ proc collectSources(root: string): seq[string] =
 proc checkSourceLength(failures: var seq[GateFailure],
                        root: string): int =
   ## ENG-03: rejects any handwritten source or test file that is too long.
+  ##
+  ## An unreadable file fails the gate closed (F19, A15).
   for path in collectSources(root):
-    let count = countLines(path)
-    if count > MaxSourceLines:
+    let (count, readable) = countLines(path)
+    if not readable:
+      failures.add(GateFailure(rule: "ENG-03",
+        detail: path & " could not be read, so the source-length limit " &
+          "cannot be verified"))
+      inc result
+    elif count > MaxSourceLines:
       failures.add(GateFailure(rule: "ENG-03",
         detail: path & " has " & $count & " lines (limit " &
           $MaxSourceLines & ")"))
@@ -75,11 +89,15 @@ proc checkSourceLength(failures: var seq[GateFailure],
 proc checkRequiredWitnesses(failures: var seq[GateFailure],
                             source: string): int =
   ## ENG-08/ENG-04: every mandatory witness must be present.
+  ##
+  ## This is a supplementary source-presence lint. It is NOT execution
+  ## evidence: the qualification gate compares the registry against the
+  ## structured execution records (F08).
   var missing = 0
-  for witness in RequiredWitnesses:
-    if witness notin source:
+  for witness in allWitnesses():
+    if witness.id notin source:
       failures.add(GateFailure(rule: "ENG-04",
-        detail: "mandatory witness " & witness & " is not implemented"))
+        detail: "mandatory witness " & witness.id & " is not implemented"))
       inc missing
   missing
 
@@ -98,14 +116,24 @@ proc checkForbiddenRuntimes(failures: var seq[GateFailure],
             detail: path & " references the forbidden runtime '" & pattern & "'"))
           inc found
     except CatchableError:
-      discard
+      failures.add(GateFailure(rule: "ENG-02",
+        detail: path & " could not be read, so the forbidden runtime " &
+          "patterns cannot be verified"))
+      inc found
   found
 
 proc checkLicense(failures: var seq[GateFailure]): int =
   ## The upstream LICENSE file must be preserved.
-  if not fileExists("LICENSE"):
+  if not fileExists(LicenseFile):
     failures.add(GateFailure(rule: "W1", detail: "LICENSE is missing"))
     return 1
+  if LicenseDigest.len > 0:
+    let actual = sha256File(LicenseFile)
+    if actual != LicenseDigest:
+      failures.add(GateFailure(rule: "W1",
+        detail: "LICENSE was altered: expected " & LicenseDigest &
+          ", got " & actual))
+      return 1
   0
 
 proc main(): int =
@@ -115,7 +143,15 @@ proc main(): int =
     try:
       witnessText.add readFile(path)
     except CatchableError:
-      discard
+      failures.add(GateFailure(rule: "ENG-04",
+        detail: path & " could not be read, so the mandatory witnesses " &
+          "cannot be verified"))
+
+  # A missing source root is a failure, not an empty scan (A16).
+  for root in ScannedRoots:
+    if not dirExists(root):
+      failures.add(GateFailure(rule: "ENG-03",
+        detail: "the mandatory source root '" & root & "' is missing"))
 
   for root in ScannedRoots:
     discard checkSourceLength(failures, root)
@@ -127,7 +163,7 @@ proc main(): int =
   if failures.len == 0:
     echo "GATES: PASS"
     echo "  source-length limit: ", MaxSourceLines, " lines"
-    echo "  mandatory witnesses:  ", RequiredWitnesses.len
+    echo "  mandatory witnesses:  ", allWitnesses().len
     return 0
   echo "GATES: FAIL"
   for failure in failures:

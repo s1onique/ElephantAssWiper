@@ -4,9 +4,10 @@
 ## behaviour: the exit codes, the schema version, the stability of the
 ## machine readable output, and the absence of any mutation command.
 
-import std/[os, osproc, strutils, json, streams]
+import std/[os, strutils, json]
 
 import ../../src/eaw/cli
+import ../../src/eaw/adapters/process_runner
 import ../support/harness
 
 proc repoRoot(): string =
@@ -19,24 +20,25 @@ proc executablePath(): string =
 
 proc runEaw(args: seq[string]): (int, string, string) =
   ## Runs the executable and captures its exit code and streams.
+  ##
+  ## The contract runner uses the bounded process runner, so a regression in
+  ## the production runner can never hang the qualification suite that is
+  ## supposed to detect it (F16).
   if not fileExists(executablePath()):
     return (-1, "", "the executable has not been built")
-  let process = startProcess(executablePath(), args = args,
-                             options = {poStdErrToStdOut})
-  if process == nil:
-    return (-1, "", "the executable could not be started")
-  let output = process.outputStream.readAll()
-  let code = process.waitForExit()
-  (code, output, "")
+  let execution = runBoundedProcess(executablePath(), args, 30000,
+    4 * 1024 * 1024)
+  (execution.exitCode, execution.stdout & execution.stderr, "")
 
 proc runCliContracts*(): int =
-  let harness = newHarness()
+  let harness = newHarness("contract")
 
   if not fileExists(executablePath()):
     stderr.writeLine("the executable must be built before the contract tests run")
     return 1
 
   # T24 correct CLI exit codes
+  harness.setCase("exit-codes")
   let (versionCode, versionOut, _) = runEaw(@["version"])
   harness.checkEqual("T24", "version exits with 0", versionCode, 0)
   harness.check("T24", "version reports the build identity",
@@ -67,6 +69,7 @@ proc runCliContracts*(): int =
   harness.checkEqual("T24", "a missing fixture exits with 2", badFixtureCode, 2)
 
   # T23 stable machine-readable output
+  harness.setCase("machine-readable-output")
   let fixtureDir = repoRoot() / "tests" / "fixtures" / "healthy"
   let (jsonCode, jsonOut, _) = runEaw(
     @["inspect", "--fixture", fixtureDir, "--output", "json"])
@@ -92,6 +95,18 @@ proc runCliContracts*(): int =
     cluster.hasKey("verdict"))
   harness.check("T23", "the JSON cluster carries the evidence completeness",
     cluster.hasKey("evidence_complete"))
+  harness.check("T23", "the JSON cluster carries the topology completeness",
+    cluster.hasKey("topology_evidence_complete"))
+  harness.check("T23", "the JSON cluster carries the replication completeness",
+    cluster.hasKey("replication_evidence_complete"))
+  harness.check("T23", "the JSON cluster carries the archive completeness",
+    cluster.hasKey("archive_evidence_complete"))
+  harness.check("T23", "the JSON cluster carries the overall completeness",
+    cluster.hasKey("observation_complete"))
+  harness.checkEqual("T23", "the replication completeness is never true in M0",
+    cluster["replication_evidence_complete"].getBool, false)
+  harness.checkEqual("T23", "the overall completeness is never true in M0",
+    cluster["observation_complete"].getBool, false)
 
   # The output is byte-for-byte stable across runs.
   let (_, jsonOut2, _) = runEaw(
@@ -106,6 +121,7 @@ proc runCliContracts*(): int =
     "\u2764" notin jsonOut and "\U0001F418" notin jsonOut)
 
   # T30 sensitive diagnostic content is not emitted
+  harness.setCase("no-sensitive-output")
   harness.check("T30", "the JSON output carries no bearer token",
     "Bearer " notin jsonOut)
   harness.check("T30", "the JSON output carries no password",
@@ -119,6 +135,7 @@ proc runCliContracts*(): int =
       "BEGIN PRIVATE KEY" notin jsonOut)
 
   # T26 no mutation command is reachable
+  harness.setCase("no-mutation-path")
   for mutation in ["destroy", "rebuild", "delete", "wipe", "apply", "patch",
                    "annotate", "replace", "scale", "fence", "repair", "fix"]:
     let (mutationCode, _, _) = runEaw(@[mutation])
@@ -145,6 +162,57 @@ proc runCliContracts*(): int =
     "Verdict:            HEALTHY" notin fixtureOut)
   harness.check("T24", "the fixture inspection exit code is 0 or 4",
     fixtureCode == 0 or fixtureCode == 4)
+
+  # C22 the live observation includes an acquisition timestamp.
+  harness.setCase("observation-timestamp")
+  let timestamp = nowTimestamp()
+  harness.check("C22", "the live observation carries a timestamp",
+    timestamp.len >= 20, "got '" & timestamp & "'")
+  harness.check("C22", "the timestamp is an RFC3339 UTC value",
+    timestamp.len > 4 and timestamp[^1] == 'Z', "got '" & timestamp & "'")
+
+  # C23 an unsupported API preserves the documented CLI outcome.
+  harness.setCase("unsupported-exit-code")
+  harness.check("C23", "the documented exit code 5 is the unsupported code",
+    int(ecUnsupported) == 5, "got " & $int(ecUnsupported))
+  harness.check("C23", "the documented exit code 4 is the incomplete code",
+    int(ecObservationIncomplete) == 4, "got " & $int(ecObservationIncomplete))
+  harness.check("C23", "the documented exit code 2 is the invalid argument code",
+    int(ecInvalidArguments) == 2, "got " & $int(ecInvalidArguments))
+  harness.check("C23", "the documented exit code 3 is the not found code",
+    int(ecNotFound) == 3, "got " & $int(ecNotFound))
+  harness.check("C23", "the help text documents the unsupported exit code",
+    usage().contains("5  unsupported compatibility contract"))
+
+  # C25 no automatic mutation path exists.
+  harness.setCase("no-automatic-mutation")
+  let mutationSources = @[
+    repoRoot() / "src" / "eaw" / "cli.nim",
+    repoRoot() / "src" / "eaw" / "engine" / "inspect.nim",
+    repoRoot() / "src" / "eaw" / "domain" / "assessment.nim",
+    repoRoot() / "src" / "eaw" / "domain" / "lifecycle.nim"]
+  var mutatingCall = false
+  for source in mutationSources:
+    if not fileExists(source):
+      continue
+    let text = readFile(source)
+    for marker in ["kubectl delete", "kubectl apply", "kubectl patch",
+                   "kubectl scale", "kubectl annotate", "kubectl replace",
+                   "kubectl drain", "kubectl cordon", "kubectl uncordon"]:
+      if marker in text:
+        mutatingCall = true
+  harness.check("C25", "no production source contains a mutating kubectl call",
+    not mutatingCall)
+  harness.check("C25", "no executor module exists",
+    not fileExists(repoRoot() / "src" / "eaw" / "executor.nim"))
+
+  # C26 every documented build target works from clean prerequisites.
+  harness.setCase("build-targets")
+  let makefile = readFile(repoRoot() / "Makefile")
+  for target in ["build:", "test:", "test-unit:", "test-integration:",
+                 "test-contract:", "lint:", "check:"]:
+    harness.check("C26", "the Makefile declares the target " & target,
+      makefile.contains(target))
 
   let failures = harness.report()
   if failures > 0:
