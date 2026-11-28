@@ -12,6 +12,11 @@
       "instance": "elephant-2",
       "file": "elephant-2.prom",
       "podUid": "uid-pod-elephant-2"
+    },
+    {
+      "instance": "elephant-3",
+      "file": "elephant-3.prom",
+      "podUid": "uid-pod-elephant-3"
     }
   ]
 }

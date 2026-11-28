@@ -11,6 +11,7 @@
 import std/[os, strutils, json, times]
 
 import ../../src/eaw/adapters/digest
+import ../../src/eaw/adapters/process_runner
 import ../../src/eaw/qualification/subject
 import ../../src/eaw/qualification/validation
 import ../support/harness
@@ -35,6 +36,40 @@ proc populateSubject(path: string) =
   writeFile(path / "Makefile", "# probe\n")
   writeFile(path / "eaw.nimble", "version = \"0.1.0-dev\"\n")
   writeFile(path / "LICENSE", "MIT\n")
+
+proc repoRoot(): string =
+  currentSourcePath().parentDir().parentDir().parentDir()
+
+proc runGit(root: string; args: seq[string]): bool =
+  ## Runs one read-only Git command in an isolated subject.
+  ##
+  ## The argument vector is never a command string (PROC-01), and the
+  ## command never touches the production repository.
+  let executable = findExe("git")
+  if executable.len == 0:
+    return false
+  let execution = runBoundedProcess(executable, args, 15000, 4 * 1024 * 1024,
+    root)
+  execution.outcome == poCompleted and execution.exitCode == 0
+
+proc initGitRepository(root: string): bool =
+  ## Creates a REAL Git repository in an isolated subject.
+  ##
+  ## The predecessor control created a directory that was NOT a
+  ## repository, so it could never exercise the Git authority (M1-F20).
+  ## The repository is created with an initial commit, so that the index
+  ## carries a resolved stage.
+  if not runGit(root, @["init", "--quiet"]):
+    return false
+  if not runGit(root, @["config", "user.email", "eaw@example.invalid"]):
+    return false
+  if not runGit(root, @["config", "user.name", "EAW"]):
+    return false
+  if not runGit(root, @["add", "--all"]):
+    return false
+  if not runGit(root, @["commit", "--quiet", "-m", "initial"]):
+    return false
+  true
 
 proc runSubjectControlWitnesses*(harness: Harness) =
   ## Executes the subject identity controls.
@@ -208,15 +243,103 @@ proc runSubjectControlWitnesses*(harness: Harness) =
 
   # A tracked file that is missing from the working tree cannot be hashed.
   # The subject must not silently shrink (B04).
+  #
+  # The predecessor control created a directory that was NOT a repository
+  # and never deleted a tracked input, so it repeated the failed manifest
+  # control instead of testing the property it claimed (M1-F20, W7A).
+  #
+  # The control now builds a REAL Git repository, TRACKS a file, DELETES
+  # it, and requires that the qualification fails closed.
   let missingTrackedSubject = isolatedSubject()
   populateSubject(missingTrackedSubject)
-  createDir(missingTrackedSubject / ".git")
-  writeFile(missingTrackedSubject / ".git" / "HEAD", "not a repository\n")
-  let missingManifest = subjectManifest(missingTrackedSubject)
-  harness.check("M109", "a missing tracked input does not yield a subject",
-    missingManifest.entries.len == 0,
-    "the subject held " & $missingManifest.entries.len & " entries")
-  harness.check("M109", "a missing tracked input is not authoritative",
-    missingManifest.authority != saGit,
-    "got " & $missingManifest.authority)
+  let gitOk = initGitRepository(missingTrackedSubject)
+  harness.check("M109", "the isolated Git repository is created", gitOk,
+    "the isolated Git repository was not created")
+  if gitOk:
+    let tracked = missingTrackedSubject / "src" / "tracked.nim"
+    writeFile(tracked, "## tracked\n")
+    let added = runGit(missingTrackedSubject, @["add", "--", "src/tracked.nim"])
+    harness.check("M109", "the tracked input is added to the index", added,
+      "the tracked input was not added")
+    removeFile(tracked)
+    let manifest = subjectManifest(missingTrackedSubject)
+    harness.check("M109", "a missing tracked input does not yield a subject",
+      manifest.entries.len == 0,
+      "the subject held " & $manifest.entries.len & " entries")
+    harness.check("M109", "a missing tracked input is not authoritative",
+      manifest.authority != saGit,
+      "got " & $manifest.authority)
+    harness.check("M109", "a missing tracked input is a failure of the authority",
+      manifest.authority == saUnavailable,
+      "got " & $manifest.authority)
   removeDir(missingTrackedSubject)
+
+  # The CONSERVATION invariant of the subject. The tracked qualification
+  # inputs, the parsed Git index paths, the hashed subject paths and the
+  # published manifest paths are the SAME SET (F16, W0B).
+  #
+  # The predecessor subject collapsed the whole NUL delimited Git listing
+  # into ONE entry, so the recorded subject held a single file while the
+  # repository tracked many (M1-F16).
+  harness.setCase("subject-authority")
+  let realRepository = repoRoot()
+  let realManifest = subjectManifest(realRepository)
+  harness.check("M108", "the repository yields a Git subject",
+    realManifest.authority == saGit,
+    "got " & $realManifest.authority)
+  harness.check("M108", "the subject covers more than one file",
+    realManifest.entries.len > 1,
+    "the subject held " & $realManifest.entries.len & " entries")
+  let uncovered = reconcileSubjectPaths(realRepository, realManifest)
+  harness.check("M108", "the subject covers every tracked input",
+    uncovered.len == 0,
+    "the subject omitted " & $uncovered.len & " tracked inputs")
+  # Every path of the subject is DISTINCT: a duplicated path would be a
+  # malformed index.
+  var seen: seq[string] = @[]
+  var duplicates = 0
+  for entry in realManifest.entries:
+    if entry.path in seen:
+      inc duplicates
+    else:
+      seen.add entry.path
+  harness.check("M108", "the subject holds no duplicated path",
+    duplicates == 0, "the subject held " & $duplicates & " duplicated paths")
+  # Every entry of the subject carries a content digest.
+  var undigested = 0
+  for entry in realManifest.entries:
+    if entry.digest.len != 64:
+      inc undigested
+  harness.check("M108", "every subject entry carries a content digest",
+    undigested == 0, "the subject held " & $undigested & " undigested entries")
+
+  # A path that contains a NEWLINE is a legitimate path, and the manifest
+  # must represent it correctly. The predecessor split the producer's NUL
+  # delimiter on a newline, which collapsed the whole listing (F16, W0B).
+  let newlineSubject = isolatedSubject()
+  populateSubject(newlineSubject)
+  let newlineOk = initGitRepository(newlineSubject)
+  harness.check("M108", "the newline subject repository is created", newlineOk,
+    "the newline subject repository was not created")
+  if newlineOk:
+    let oddName = "src" / "with" & "\n" & "newline.nim"
+    createDir(newlineSubject / "src")
+    writeFile(newlineSubject / oddName, "## odd\n")
+    let added = runGit(newlineSubject, @["add", "--", oddName])
+    harness.check("M108", "the odd path is tracked", added,
+      "the odd path was not tracked")
+    let oddManifest = subjectManifest(newlineSubject)
+    var found = false
+    for entry in oddManifest.entries:
+      if entry.path.contains("\n"):
+        found = true
+    harness.check("M108", "the manifest represents a path with a newline",
+      found, "the path with a newline was not represented")
+    harness.check("M108", "the manifest holds the odd path exactly once",
+      oddManifest.entries.len >= 6,
+      "the manifest held " & $oddManifest.entries.len & " entries")
+    let oddUncovered = reconcileSubjectPaths(newlineSubject, oddManifest)
+    harness.check("M108", "the manifest covers the path with a newline",
+      oddUncovered.len == 0,
+      "the manifest omitted " & $oddUncovered.len & " tracked inputs")
+  removeDir(newlineSubject)

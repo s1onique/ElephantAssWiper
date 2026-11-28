@@ -11,6 +11,7 @@
 
 import ./witness
 import ./registry_m1
+import ../../src/eaw/adapters/digest
 
 export MandatoryWitness, WitnessSchemaVersion
 
@@ -365,6 +366,10 @@ proc allWitnesses*(): seq[MandatoryWitness] =
   ##
   ## The families are concatenated at runtime, so a new family can be added
   ## without touching the concatenation itself.
+  ##
+  ## Every family is added EXACTLY ONCE. A repeated registration of the same
+  ## obligations is an invalid registry, not additional coverage: it inflates
+  ## the mandatory count and hides a genuine coverage gap (F17).
   for witness in OriginalWitnesses:
     result.add(witness)
   for witness in CorrectionWitnesses:
@@ -377,8 +382,50 @@ proc allWitnesses*(): seq[MandatoryWitness] =
     result.add(witness)
   for witness in M1Witnesses:
     result.add(witness)
-  for witness in M1Witnesses:
-    result.add(witness)
+
+proc duplicateWitnessIds*(): seq[string] =
+  ## The mandatory obligation identities that are registered MORE THAN ONCE.
+  ##
+  ## A duplicated identity is an invalid registry. The qualification rejects
+  ## it before it begins, so a duplicated registration can never inflate the
+  ## mandatory count (F17, W0C).
+  var seen: seq[string] = @[]
+  var duplicates: seq[string] = @[]
+  for witness in allWitnesses():
+    if witness.id in seen:
+      if witness.id notin duplicates:
+        duplicates.add witness.id
+    else:
+      seen.add witness.id
+  duplicates
+
+proc uniqueWitnessIds*(): seq[string] =
+  ## The DISTINCT mandatory obligation identities of the registry.
+  ##
+  ## The count is the number of obligations, not the number of registration
+  ## entries (F17, W0C).
+  var seen: seq[string] = @[]
+  for witness in allWitnesses():
+    if witness.id notin seen:
+      seen.add witness.id
+  seen
+
+proc registryDigest*(): string =
+  ## The canonical digest of the mandatory witness registry.
+  ##
+  ## The digest binds a qualification receipt to the EXACT registry that was
+  ## qualified. It covers the identity, the suite and the case identity of
+  ## every DISTINCT mandatory obligation, so a registry that changed its
+  ## obligations cannot reuse the digest of its predecessor (F17, F19).
+  var accumulator = ""
+  var seen: seq[string] = @[]
+  for witness in allWitnesses():
+    if witness.id in seen:
+      continue
+    seen.add witness.id
+    accumulator.add witness.id & "\x00" & witness.suite & "\x00" &
+      witness.caseId & "\x00" & witness.description & "\n"
+  sha256(accumulator)
 
 proc witnessById*(id: string): MandatoryWitness =
   ## Looks up one mandatory obligation.

@@ -22,13 +22,29 @@
 ## A caller supplied ``--subject`` is treated as an EXPECTED identity to
 ## verify, never as the authoritative subject (F15, A9).
 
-import std/[os, strutils, json, algorithm]
+import std/[os, strutils, json]
 
 import ../tests/support/registry
 import ../src/eaw/adapters/digest
 import ../src/eaw/adapters/process_runner
 import ../src/eaw/qualification/subject
+import ../src/eaw/qualification/platform
 import ../src/eaw/qualification/validation
+
+proc distinctCasePairs(records: seq[JsonNode]): int =
+  ## The number of DISTINCT witness and case pairs in the records.
+  ##
+  ## A witness that is executed once per scenario produces one record per
+  ## scenario. The pair count is therefore larger than the witness count,
+  ## and it is the pair that identifies an execution (F17, W0C).
+  var pairs: seq[string] = @[]
+  for record in records:
+    let witness = record["witness_id"].getStr
+    let caseId = record["case_id"].getStr
+    let pair = witness & "/" & caseId
+    if pair notin pairs:
+      pairs.add pair
+  pairs.len
 
 const
   SuiteNames* = ["unit", "integration", "contract", "process", "telemetry",
@@ -180,11 +196,19 @@ proc main(): int =
   let root = repoRoot()
   var expectedSubject = ""
   var promote = false
+  var actId = ""
+  var amendment = ""
   let args = commandLineParams()
   var i = 0
   while i < args.len:
     if args[i] == "--subject" and i + 1 < args.len:
       expectedSubject = args[i + 1]
+      i += 2
+    elif args[i] == "--act" and i + 1 < args.len:
+      actId = args[i + 1]
+      i += 2
+    elif args[i] == "--amendment" and i + 1 < args.len:
+      amendment = args[i + 1]
       i += 2
     elif args[i] == "--promote":
       promote = true
@@ -210,12 +234,26 @@ proc main(): int =
       "established: " & manifest.detail
   if manifest.authority == saGit and manifest.entries.len == 0:
     problems.add "the Git manifest of the qualification subject is empty"
+  # The CONSERVATION invariant of the subject: every eligible tracked path
+  # must appear in the published manifest exactly once. A subject that
+  # shrank is a failure of the qualification, never a smaller digest
+  # (F16, W0B).
+  let uncovered = reconcileSubjectPaths(root, manifest)
+  for path in uncovered:
+    problems.add "the tracked qualification input '" & path &
+      "' is not covered by the published subject manifest"
   if expectedSubject.len > 0 and expectedSubject != subject:
     echo "QUALIFICATION: FAIL"
     echo "  the supplied subject identity does not match the computed one"
     echo "  expected: ", expectedSubject
     echo "  computed: ", subject
     return 1
+
+  # The mandatory registry must be well formed. A duplicated mandatory
+  # identity is an invalid registry, not additional coverage (F17, W0C).
+  let registryCheck = evaluateRegistry()
+  for detail in registryCheck.problems:
+    problems.add "the mandatory registry: " & detail
 
   # Step 2: build the executables from the frozen inputs.
   let built = buildAll(root, problems)
@@ -308,18 +346,57 @@ proc main(): int =
   var doc = newJObject()
   doc["schema_version"] = %ReceiptSchemaVersion
   doc["witness_schema_version"] = %WitnessSchemaVersion
-  doc["act_id"] = %"ACT-EAW-M0-FOUNDATION-CORRECTION-01"
-  doc["amendment"] = %"B"
+  # The ACT identity is EXPLICITLY supplied or absent. A permanent
+  # qualification receipt never silently inherits the metadata of a
+  # historical ACT (F18, W0D).
+  if actId.len > 0:
+    doc["act_id"] = %actId
+  if amendment.len > 0:
+    doc["amendment"] = %amendment
   doc["subject_sha256"] = %subject
   doc["subject_files"] = %manifest.entries.len
   doc["subject_exclusions"] = %manifest.excluded
   doc["subject_authority"] = %($manifest.authority)
+  # The subject manifest is published in full, so that the coverage of the
+  # subject is verifiable and not merely a cardinality (F16, W0B).
+  var manifestArray = newJArray()
+  for entry in manifest.entries:
+    var node = newJObject()
+    node["path"] = %entry.path
+    node["mode"] = %entry.mode
+    node["digest"] = %entry.digest
+    manifestArray.add(node)
+  doc["subject_manifest"] = manifestArray
+  # The tested commit is DISTINCT from the evidence-only commit that
+  # publishes the receipt. The receipt never requires a self-referential
+  # commit identity (F18, W0D).
+  let testedHead = observedGitHead(root)
+  if testedHead.len > 0:
+    doc["tested_head"] = %testedHead
+  # The registry identity is the digest of the DISTINCT mandatory
+  # obligations. It binds the receipt to the registry that was qualified
+  # (F17, F19, W0D).
+  doc["registry_sha256"] = %registryDigest()
+  doc["registry_entries"] = %allWitnesses().len
+  doc["unique_mandatory_obligations"] = %uniqueWitnessIds().len
+  doc["duplicate_registry_ids"] = %duplicateWitnessIds()
   doc["witnesses_executed"] = %allRecords.len
   doc["distinct_witnesses"] = %executedIds.len
-  doc["mandatory_witnesses_required"] = %allWitnesses().len
-  doc["mandatory_witnesses_executed"] = %(allWitnesses().len - coverage.missing.len)
+  doc["distinct_witness_case_pairs"] = %distinctCasePairs(allRecords)
+  doc["mandatory_witnesses_required"] = %uniqueWitnessIds().len
+  doc["mandatory_witnesses_executed"] = %(uniqueWitnessIds().len - coverage.missing.len)
   doc["mandatory_witnesses_missing"] = %coverage.missing.len
+  doc["assertion_records"] = %assertions
   doc["assertions_executed"] = %assertions
+  # The platform and the run identity are OBSERVED, not declared. The
+  # qualification run has its own identity, which is distinct from the
+  # tested commit (F18, W0D).
+  var platform = newJObject()
+  platform["os"] = %observedOperatingSystem()
+  platform["architecture"] = %observedArchitecture()
+  platform["nim_version"] = %observedNimVersion()
+  doc["platform"] = platform
+  doc["qualification_run_id"] = %qualificationRunId(subject)
   var suiteArray = newJArray()
   for entry in suiteResults:
     suiteArray.add(entry)

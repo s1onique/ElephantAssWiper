@@ -1,0 +1,81 @@
+{
+  "schema_version": "eaw.non-vacuity/v1",
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "B",
+  "addendum": "01",
+  "principle": "a witness that exercises a production decision is not vacuous",
+  "mechanisms": [
+    {
+      "witness": "M108",
+      "mechanism": "the subject authority",
+      "production_path": "src/eaw/qualification/subject.nim",
+      "reversal": "restoring the newline split of the NUL delimited listing",
+      "reversal_result": "the manifest collapses to one entry and the reconciliation reports uncovered tracked paths",
+      "restored_result": "the manifest holds 193 entries and the reconciliation reports none"
+    },
+    {
+      "witness": "M109",
+      "mechanism": "a missing tracked input",
+      "production_path": "src/eaw/qualification/subject.nim",
+      "reversal": "accepting a tracked path that is missing from the working tree",
+      "reversal_result": "the qualification would proceed with an unhashed input",
+      "restored_result": "the authority is unavailable and the qualification fails closed"
+    },
+    {
+      "witness": "M132",
+      "mechanism": "a conflicting duplicate series",
+      "production_path": "src/eaw/adapters/metrics_contract.nim",
+      "reversal": "resolving the conflict by taking the first match",
+      "reversal_result": "the witness fails, because it requires the conflict to be reported",
+      "restored_result": "the witness passes"
+    },
+    {
+      "witness": "M141",
+      "mechanism": "the upstream metric names",
+      "production_path": "src/eaw/adapters/metrics_contract.nim",
+      "reversal": "restoring the cnpg_collector_ prefix on the SQL derived names",
+      "reversal_result": "the upstream exposition is no longer recognised",
+      "restored_result": "the upstream exposition is recognised"
+    },
+    {
+      "witness": "M142",
+      "mechanism": "the WAL dimensions",
+      "production_path": "src/eaw/adapters/metrics_contract.nim",
+      "reversal": "reading volume_max as a byte quantity",
+      "reversal_result": "the WAL share is impossible and the witness fails",
+      "restored_result": "the WAL share is 7.03125 percent"
+    },
+    {
+      "witness": "M143",
+      "mechanism": "the independent completeness",
+      "production_path": "src/eaw/domain/telemetry_assessment.nim",
+      "reversal": "deriving the health from the absence of a finding",
+      "reversal_result": "an empty collection yields healthy assessments",
+      "restored_result": "an empty collection yields unknown assessments"
+    },
+    {
+      "witness": "M145",
+      "mechanism": "the identity binding",
+      "production_path": "src/eaw/domain/telemetry_assessment.nim",
+      "reversal": "starting the binding at bound = true",
+      "reversal_result": "a foreign instance is accepted",
+      "restored_result": "a foreign instance is an identity conflict"
+    },
+    {
+      "witness": "M146",
+      "mechanism": "the slot owner and the slot consumer",
+      "production_path": "src/eaw/adapters/metrics_collector.nim",
+      "reversal": "attributing the slot to the instance that exposes it",
+      "reversal_result": "the consumer is the reporting instance and the witness fails",
+      "restored_result": "the consumer is the named standby"
+    },
+    {
+      "witness": "CI03",
+      "mechanism": "the CI receipt validation",
+      "production_path": "src/eaw/qualification/ci_gate.nim",
+      "reversal": "treating a missing identity as a bypass",
+      "reversal_result": "the minimal receipt is accepted",
+      "restored_result": "the minimal receipt is rejected with eight reasons"
+    }
+  ]
+}

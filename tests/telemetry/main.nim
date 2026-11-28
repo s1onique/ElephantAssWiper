@@ -14,6 +14,7 @@ import std/[os, strutils, json, tables, options]
 import ../../src/eaw/adapters/metrics_fixture
 import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
+import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/adapters/metrics_http
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
@@ -24,6 +25,7 @@ import ../support/harness
 import ../support/registry
 import ../support/factories
 import ./parser_test
+import ./contract_test
 import ./acquisition_test
 import ./identity_test
 
@@ -147,10 +149,12 @@ proc runTelemetryQualification*(): int =
   harness.setCase("telemetry-assessment")
   var retentionFound = false
   for inst in lagged.instances:
-    if inst.walOccupancy.isKnown and inst.walOccupancy.value > 0:
+    if inst.walStorage.segmentBytesTotal.isKnown and
+       inst.walStorage.segmentBytesTotal.value > 0:
       for slot in inst.slots:
         if slot.retentionDistance.isKnown and
-           slot.retentionDistance.value > inst.walOccupancy.value:
+           slot.retentionDistance.value >
+             inst.walStorage.segmentBytesTotal.value:
           retentionFound = true
   harness.check("M137", "the retention distance differs from the occupancy",
     retentionFound,
@@ -188,6 +192,7 @@ proc runTelemetryQualification*(): int =
     "the assessment produced no evidence at all")
 
   runParserWitnesses(harness)
+  runContractWitnesses(harness)
   runAcquisitionWitnesses(harness)
   runIdentityWitnesses(harness)
 

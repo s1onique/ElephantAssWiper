@@ -8,126 +8,16 @@
 ## The mapping is EXACT. A metric is matched by its exact metric identity
 ## and by the required label set. Two series that share a metric name but
 ## carry different label sets are never combined (W3).
+##
+## The metric identities themselves live in the contract module, so that
+## the contract can be reviewed, and qualified, on its own (M1-F01).
 
 import std/[tables, strutils, options]
 
 import ./metrics_parser
+import ./metrics_contract
 import ../domain/observation
 import ../domain/telemetry
-
-const
-  MetricUp* = "cnpg_collector_up"
-    ## The availability of the exporter.
-  MetricPostgresVersion* = "cnpg_collector_postgres_version"
-    ## The reported PostgreSQL version.
-  MetricInRecovery* = "cnpg_collector_pg_replication_in_recovery"
-    ## The recovery role of the instance.
-  MetricWalReceiverUp* = "cnpg_collector_pg_replication_is_wal_receiver_up"
-    ## The state of the WAL receiver.
-  MetricSlotDistance* = "cnpg_collector_pg_replication_slots_pg_wal_lsn_diff"
-    ## The retention distance of a replication slot.
-  MetricSlotActive* = "cnpg_collector_pg_replication_slots_active"
-    ## The activity flag of a replication slot.
-  MetricReplayDiffBytes* = "cnpg_collector_pg_stat_replication_replay_diff_bytes"
-    ## The WAL bytes that a replica has not replayed.
-  MetricFlushDiffBytes* = "cnpg_collector_pg_stat_replication_flush_diff_bytes"
-    ## The WAL bytes that a replica has not flushed.
-  MetricReplayLagSeconds* = "cnpg_collector_pg_stat_replication_replay_lag_seconds"
-    ## The replay lag of a replica, in seconds.
-  MetricArchivedCount* = "cnpg_collector_pg_stat_archiver_archived_count"
-    ## The number of successfully archived WAL segments.
-  MetricFailedCount* = "cnpg_collector_pg_stat_archiver_failed_count"
-    ## The number of failed archival attempts.
-  MetricSecondsSinceArchive* = "cnpg_collector_pg_stat_archiver_seconds_since_last_archival"
-    ## The time since the last successful archival.
-  MetricWal* = "cnpg_collector_pg_wal"
-    ## The WAL volume statistics, by the ``value`` label.
-  MetricWalArchiveStatus* = "cnpg_collector_pg_wal_archive_status"
-    ## The archive status counts, by the ``value`` label.
-  MetricFirstRecoverability* = "cnpg_collector_first_recoverability_point"
-    ## The earliest point to which the cluster can be recovered.
-  MetricLastAvailableBackup* = "cnpg_collector_last_available_backup_timestamp"
-    ## The time of the last available base backup.
-
-proc sampleValue(samples: seq[MetricSample]; name: string;
-                 required: seq[string]): Option[MetricSample] =
-  ## Finds one series by its exact metric identity and label set.
-  ##
-  ## The series must carry EVERY required label. A series that carries
-  ## additional labels is accepted, because the exporter adds labels of
-  ## its own. A series that lacks a required label is NOT the series that
-  ## was asked for (W3).
-  for sample in samples:
-    if sample.name != name:
-      continue
-    var matches = true
-    for label in required:
-      if label notin sample.labels:
-        matches = false
-        break
-    if matches:
-      return some(sample)
-  none(MetricSample)
-
-proc sampleForSlot(samples: seq[MetricSample]; name: string;
-                   slotName: string): Option[MetricSample] =
-  ## Finds the series of one named slot.
-  ##
-  ## The slot name is the identity of the series. A slot is never matched
-  ## by its metric name alone: two slots of the same exporter are two
-  ## different series (W3).
-  for sample in samples:
-    if sample.name != name:
-      continue
-    if "slot_name" notin sample.labels:
-      continue
-    if sample.labels["slot_name"] != slotName:
-      continue
-    return some(sample)
-  none(MetricSample)
-
-proc sampleValueByLabel(samples: seq[MetricSample]; name: string;
-                        key: string; value: string): Option[MetricSample] =
-  ## Finds one series by its exact metric identity and one label value.
-  for sample in samples:
-    if sample.name != name:
-      continue
-    if key notin sample.labels:
-      continue
-    if sample.labels[key] != value:
-      continue
-    return some(sample)
-  none(MetricSample)
-
-proc finiteValue(sample: Option[MetricSample]): (bool, float64) =
-  ## The finite value of a sample, if it has one.
-  ##
-  ## A non-finite or invalid sample has NO authoritative numeric value
-  ## (W3).
-  if sample.isNone:
-    return (false, 0.0)
-  let found = sample.get()
-  if found.kind != mvFinite:
-    return (false, 0.0)
-  (true, found.value)
-
-proc bytesFrom(sample: Option[MetricSample]; provenance: TelemetryProvenance;
-               missingDetail: string): ObservedBytes =
-  ## Converts one sample into a byte quantity.
-  ##
-  ## A negative value is not a byte count, and it is INVALID rather than
-  ## clamped: a clamped value would be a different fact (W4).
-  if sample.isNone:
-    return missingBytes(missingDetail, provenance)
-  let found = sample.get()
-  if found.kind == mvNonFinite:
-    return invalidBytes("the metric value is not a finite number", provenance)
-  if found.kind == mvInvalid:
-    return invalidBytes("the metric value is not a number", provenance)
-  if found.value < 0:
-    return invalidBytes("the metric value is negative", provenance)
-  knownBytes(uint64(found.value), provenance)
-
 
 proc senderFor*(samples: seq[MetricSample]; metric: string;
                 applicationName: string): Option[MetricSample] =
@@ -193,6 +83,89 @@ proc applySenderDimensions*(samples: seq[MetricSample]; standby: string;
         "the flush distance is not a finite number", provenance)
   found
 
+proc managedSlotFlag*(slotName: string;
+                     provenance: TelemetryProvenance): ObservedFlag =
+  ## Whether a slot is a MANAGED slot of the operator.
+  ##
+  ## The operator manages its HA replication slots under a configurable
+  ## prefix, ``_cnpg_`` by default. A physical slot outside that prefix is
+  ## NOT a managed HA slot: it belongs to another mechanism, and EAW must
+  ## not attribute its retention to the operator (M1-F06).
+  ##
+  ## The management status is a SEPARATE fact from the slot type. A
+  ## physical slot can be managed, and a logical slot never is.
+  if slotName.startsWith(ManagedSlotPrefix):
+    knownFlag(true, provenance)
+  else:
+    knownFlag(false, provenance)
+
+proc slotConsumerName*(slotName: string): string =
+  ## The instance name that the operator convention attributes a managed
+  ## slot to.
+  ##
+  ## The operator names its managed HA slot after the STANDBY that
+  ## consumes it: the slot ``elephant_3`` is the slot that the standby
+  ## ``elephant-3`` consumes, and it lives on the PRIMARY.
+  ##
+  ## The result is EMPTY when the name does not follow the convention. An
+  ## empty result means that the consumer is NOT established, and it never
+  ## means that the consumer is the reporting instance (M1-F06).
+  if not slotName.startsWith(ManagedSlotPrefix):
+    return ""
+  let suffix = slotName[ManagedSlotPrefix.len .. ^1]
+  if suffix.len == 0:
+    return ""
+  # The convention replaces the underscore of the instance name with a
+  # hyphen: the slot ``elephant_3`` belongs to the instance ``elephant-3``.
+  suffix.replace("_", "-")
+
+proc resolveSlotConsumers*(collection: var TelemetryCollection) =
+  ## Resolves the CONSUMER of every managed slot of a collection.
+  ##
+  ## The slot OWNER is the instance that exposes the slot, and the slot
+  ## CONSUMER is the standby that uses it. The two are DIFFERENT facts, and
+  ## the predecessor attributed the slot to the instance that reported it
+  ## (M1-F06).
+  ##
+  ## The consumer is resolved by the operator naming convention AND by the
+  ## requirement that the consumer be a UNIQUE instance of the collection.
+  ## A slot whose consumer cannot be uniquely established keeps an UNKNOWN
+  ## consumer: the retention is then observed, but the consumer is not.
+  for index in 0 ..< collection.instances.len:
+    var inst = collection.instances[index]
+    for slotIndex in 0 ..< inst.slots.len:
+      var slot = inst.slots[slotIndex]
+      if slot.managed.state != esObserved or not slot.managed.value:
+        # An UNMANAGED slot has no established consumer. The retention is
+        # observed, the consumer is not (M1-F06, W4).
+        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
+          detail: "the slot is not a managed slot of the operator")
+        inst.slots[slotIndex] = slot
+        continue
+      let consumerName = slotConsumerName(slot.name)
+      if consumerName.len == 0:
+        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
+          detail: "the slot name does not follow the managed slot convention")
+        inst.slots[slotIndex] = slot
+        continue
+      var matches = 0
+      var consumerUid = ""
+      for candidate in collection.instances:
+        if candidate.instanceName == consumerName:
+          inc matches
+          consumerUid = candidate.podUid
+      if matches != 1 or consumerUid.len == 0:
+        # An AMBIGUOUS or UNRESOLVED consumer is not an established
+        # consumer.
+        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
+          detail: "the consumer of the slot could not be uniquely established")
+        inst.slots[slotIndex] = slot
+        continue
+      slot.consumerPodUid = ObservedIdentity(state: esObserved,
+        podUid: consumerUid, instanceName: consumerName)
+      inst.slots[slotIndex] = slot
+    collection.instances[index] = inst
+
 proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
                       podUid: string; clusterUid: string;
                       observedAt: string; collectionId: string;
@@ -222,7 +195,13 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
 
   # The availability.
   let up = sampleValue(samples, MetricUp, @[])
-  if up.isNone:
+  if conflictingSample(samples, MetricUp, @[]):
+    # Two series disagree about the availability. The instance has NO
+    # authoritative availability (M1-F09).
+    inst.available = ObservedFlag(state: esConflicting,
+      detail: "two series disagree about the exporter availability",
+      provenance: provenance)
+  elif up.isNone:
     inst.available = unavailableFlag(
       "the exporter did not report its availability", provenance)
   else:
@@ -249,7 +228,13 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
 
   # The recovery role and the receiver state.
   let inRecovery = sampleValue(samples, MetricInRecovery, @[])
-  if inRecovery.isNone:
+  if conflictingSample(samples, MetricInRecovery, @[]):
+    # A conflicting recovery role is not authoritative: the instance
+    # cannot be described as a primary or as a standby (M1-F09).
+    inst.inRecovery = ObservedFlag(state: esConflicting,
+      detail: "two series disagree about the recovery role",
+      provenance: provenance)
+  elif inRecovery.isNone:
     inst.inRecovery = unavailableFlag(
       "the exporter did not report the recovery role", provenance)
   else:
@@ -285,12 +270,67 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     "the exporter did not report a flush distance", provenance)
 
   # The WAL volume statistics.
+  #
+  # The dimensions are kept SEPARATE, because the upstream exporter
+  # publishes them in DIFFERENT units (M1-F02):
+  #
+  #   size        the total size of the WAL segments, in BYTES
+  #   count       the number of WAL segments
+  #   volume_size the capacity of the WAL volume, in BYTES
+  #   volume_max  the capacity of the WAL volume, in WAL SEGMENTS
+  #
+  # The upstream exporter derives ``volume_max`` from ``volume_size`` by
+  # DIVIDING by the WAL segment size, so a byte quantity read from
+  # ``volume_max`` yields an impossible ratio.
   let walSize = sampleValueByLabel(samples, MetricWal, "value", "size")
-  inst.walOccupancy = bytesFrom(walSize, provenance,
-    "the exporter did not report the WAL occupancy")
-  let walVolume = sampleValueByLabel(samples, MetricWal, "value", "volume_max")
-  inst.walCapacity = bytesFrom(walVolume, provenance,
-    "the exporter did not report the WAL capacity")
+  if conflictingLabelValue(samples, MetricWal, "value", "size"):
+    # Two readings of the same WAL dimension disagree. The dimension has
+    # no authoritative value (M1-F09).
+    inst.walStorage.segmentBytesTotal = ObservedBytes(state: esConflicting,
+      detail: "two series disagree about the WAL size", provenance: provenance)
+  else:
+    inst.walStorage.segmentBytesTotal = bytesFrom(walSize, provenance,
+      "the exporter did not report the WAL occupancy")
+  let walCount = sampleValueByLabel(samples, MetricWal, "value", "count")
+  if conflictingLabelValue(samples, MetricWal, "value", "count"):
+    inst.walStorage.segmentCount = ObservedCount(state: esConflicting,
+      detail: "two series disagree about the WAL segment count",
+      provenance: provenance)
+  else:
+    inst.walStorage.segmentCount = countFrom(walCount, provenance,
+      "the exporter did not report the WAL segment count")
+  let walVolumeBytes = sampleValueByLabel(samples, MetricWal, "value",
+    "volume_size")
+  if conflictingLabelValue(samples, MetricWal, "value", "volume_size"):
+    inst.walStorage.volumeCapacityBytes = ObservedBytes(state: esConflicting,
+      detail: "two series disagree about the WAL volume capacity",
+      provenance: provenance)
+  else:
+    inst.walStorage.volumeCapacityBytes = bytesFrom(walVolumeBytes, provenance,
+      "the exporter did not report the WAL volume capacity")
+  let walVolumeSegments = sampleValueByLabel(samples, MetricWal, "value",
+    "volume_max")
+  if conflictingLabelValue(samples, MetricWal, "value", "volume_max"):
+    inst.walStorage.volumeSegmentCapacity = ObservedCount(state: esConflicting,
+      detail: "two series disagree about the WAL volume capacity in segments",
+      provenance: provenance)
+  else:
+    inst.walStorage.volumeSegmentCapacity = countFrom(walVolumeSegments,
+      provenance,
+      "the exporter did not report the WAL volume capacity in segments")
+  # The size of ONE WAL segment is DERIVED from the two published
+  # quantities: the total size of the segments divided by their count. It
+  # is derived only when both operands were observed, and it is never
+  # assumed (M1-F02).
+  inst.walStorage.segmentBytes = deriveSegmentBytes(inst.walStorage, provenance)
+  # The WAL share of the volume capacity. The ratio exists only when both
+  # operands were observed and share the unit BYTES (M1-F02).
+  inst.walStorage.share = deriveWalShare(inst.walStorage, provenance)
+  # The filesystem utilisation is a DIFFERENT fact. The exporter does not
+  # publish it, so it stays unavailable: the WAL share must never be
+  # reported as a disk utilisation (M1-F02).
+  inst.walStorage.filesystemUtilisation = unavailableFraction(
+    "the exporter does not publish the filesystem utilisation", provenance)
 
   # The archive status.
   let ready = sampleValueByLabel(samples, MetricWalArchiveStatus, "value",
@@ -349,6 +389,28 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     else:
       inst.secondsSinceLastArchive = ObservedSeconds(state: esInvalid,
         detail: "the time since the last archival is not a finite number",
+        provenance: provenance)
+
+  # The time since the last FAILED archival. It is the CURRENT evidence of
+  # an archival failure, as opposed to the historical failure counter
+  # (M1-F08).
+  let sinceArchiveFailure = sampleValue(samples, MetricSecondsSinceArchiveFailure,
+    @[])
+  if sinceArchiveFailure.isNone:
+    inst.secondsSinceLastArchiveFailure = missingSeconds(
+      "the exporter did not report the time since the last failed archival",
+      provenance)
+  else:
+    let (ok, value) = finiteValue(sinceArchiveFailure)
+    if ok and value >= 0:
+      inst.secondsSinceLastArchiveFailure = knownSeconds(value, provenance)
+    elif ok:
+      inst.secondsSinceLastArchiveFailure = ObservedSeconds(state: esInvalid,
+        detail: "the time since the last failed archival is negative",
+        provenance: provenance)
+    else:
+      inst.secondsSinceLastArchiveFailure = ObservedSeconds(state: esInvalid,
+        detail: "the time since the last failed archival is not a finite number",
         provenance: provenance)
 
   # The recoverability.
@@ -416,6 +478,18 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
         slot.active = ObservedFlag(state: esInvalid,
           detail: "the slot activity is not a finite number",
           provenance: provenance)
+    # The MANAGED status of the slot. The operator manages its HA slots
+    # under a configurable prefix, ``_cnpg_`` by default. A physical slot
+    # outside that prefix is NOT a managed HA slot, and the management
+    # status is therefore a separate fact from the slot type (M1-F06).
+    slot.managed = managedSlotFlag(slotName, provenance)
+    # The CONSUMER of the slot. The consumer is NOT the instance that
+    # exposes the slot: a slot that lives on a standby is not thereby
+    # consumed by it. The consumer is established by the operator
+    # convention, and it is left UNKNOWN when it cannot be established
+    # (M1-F06, W3).
+    slot.consumerPodUid = ObservedIdentity(state: esUnknown,
+      detail: "the consumer of the slot was not established")
     inst.slots.add(slot)
 
   inst

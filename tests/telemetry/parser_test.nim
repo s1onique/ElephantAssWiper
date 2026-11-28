@@ -8,6 +8,7 @@ import std/[strutils, json, options, tables]
 
 import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
+import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry
 import ../support/harness
@@ -49,11 +50,11 @@ proc runParserWitnesses*(harness: Harness) =
   let instance = collectInstance(partial.samples, "elephant-1", "uid-1",
     "uid-cluster", "2026-01-01T00:00:00Z", "c1", "fixture")
   harness.check("M129", "the absent metric is missing, not zero",
-    instance.walOccupancy.state == esMissing,
-    "got " & $instance.walOccupancy.state)
+    instance.walStorage.segmentBytesTotal.state == esMissing,
+    "got " & $instance.walStorage.segmentBytesTotal.state)
   harness.check("M129", "the absent metric carries no value",
-    instance.walOccupancy.value == 0 and
-      instance.walOccupancy.state != esObserved)
+    instance.walStorage.segmentBytesTotal.value == 0 and
+      instance.walStorage.segmentBytesTotal.state != esObserved)
 
   # M130 a non-finite metric value is not authoritative.
   harness.setCase("telemetry-parser")
@@ -82,13 +83,20 @@ proc runParserWitnesses*(harness: Harness) =
   let nonFiniteInstance = collectInstance(nonFinite.samples, "elephant-1",
     "uid-1", "uid-cluster", "2026-01-01T00:00:00Z", "c1", "fixture")
   harness.check("M130", "a non-finite value is invalid evidence",
-    nonFiniteInstance.walOccupancy.state == esInvalid,
-    "got " & $nonFiniteInstance.walOccupancy.state)
+    nonFiniteInstance.walStorage.segmentBytesTotal.state == esInvalid,
+    "got " & $nonFiniteInstance.walStorage.segmentBytesTotal.state)
   harness.check("M130", "a non-finite value is never an observed zero",
-    nonFiniteInstance.walOccupancy.state != esObserved)
+    nonFiniteInstance.walStorage.segmentBytesTotal.state != esObserved)
   discard invalid
 
   # M132 a conflicting duplicate metric series is rejected.
+  #
+  # The predecessor test asserted that the production collector accepted
+  # the FIRST of the two conflicting series. That assertion required the
+  # DEFECTIVE behaviour, so implementing the correct behaviour would have
+  # broken the test. The witness now requires the production collector to
+  # report the conflict and to carry NO authoritative numeric value
+  # (M1-F09, M1-F20).
   harness.setCase("telemetry-parser")
   let duplicate = parseExposition("""
     cnpg_collector_pg_wal{value="size"} 100
@@ -96,19 +104,22 @@ proc runParserWitnesses*(harness: Harness) =
     """)
   harness.check("M132", "the duplicate series are both parsed",
     duplicate.samples.len == 2, "got " & $duplicate.samples.len)
-  var conflicting = false
-  var seen = initTable[string, string]()
-  for sample in duplicate.samples:
-    let key = labelKey(sample.labels)
-    if key in seen and seen[key] != $sample.value:
-      conflicting = true
-    seen[key] = $sample.value
-  harness.check("M132", "the duplicate series conflict",
-    conflicting, "the conflicting duplicate was not detected")
-  # The collector never combines two series: it takes the FIRST match of
-  # the exact metric identity and the required label set (W3).
+  # The PRODUCTION collector must reject the conflicting series. It must
+  # NOT resolve the conflict by taking the first match.
   let duplicateInstance = collectInstance(duplicate.samples, "elephant-1",
     "uid-1", "uid-cluster", "2026-01-01T00:00:00Z", "c1", "fixture")
-  harness.check("M132", "the duplicate series are not combined",
-    duplicateInstance.walOccupancy.value == 100,
-    "got " & $duplicateInstance.walOccupancy.value)
+  harness.check("M132", "the conflicting series are not authoritative",
+    duplicateInstance.walStorage.segmentBytesTotal.state == esConflicting,
+    "got " & $duplicateInstance.walStorage.segmentBytesTotal.state)
+  harness.check("M132", "the conflicting series carry no numeric value",
+    duplicateInstance.walStorage.segmentBytesTotal.state != esObserved,
+    "the conflict was resolved to an observed value")
+  harness.check("M132", "the conflict is not the first match",
+    duplicateInstance.walStorage.segmentBytesTotal.value != 100 or
+      duplicateInstance.walStorage.segmentBytesTotal.state != esObserved,
+    "the first match was accepted")
+  # The WAL share needs both of its operands, so a conflicting operand
+  # leaves the ratio without a value too.
+  harness.check("M132", "the conflicting WAL size leaves the share without a value",
+    duplicateInstance.walStorage.share.state != esObserved,
+    "got " & $duplicateInstance.walStorage.share.state)

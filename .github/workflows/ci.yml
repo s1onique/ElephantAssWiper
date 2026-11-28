@@ -107,17 +107,27 @@ jobs:
           fi
 
       - name: Record the checked out identity
+        env:
+          # The event derived metadata is passed through the ENVIRONMENT.
+          # A branch name is an UNTRUSTED input, and GitHub documents that
+          # it must never be interpolated into an executable script
+          # (F11, W6A).
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+          SOURCE_BRANCH: ${{ github.head_ref || github.ref_name }}
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -eu
           mkdir -p build
           {
-            echo "EVENT_NAME=${{ github.event_name }}"
-            echo "GITHUB_SHA=${{ github.sha }}"
-            echo "CHECKED_OUT_HEAD=$(git rev-parse HEAD)"
-            echo "CHECKED_OUT_TREE=$(git rev-parse HEAD^{tree})"
-            echo "SOURCE_BRANCH=${{ github.head_ref || github.ref_name }}"
-            echo "PULL_REQUEST_HEAD=${{ github.event.pull_request.head.sha }}"
-            echo "PULL_REQUEST_BASE=${{ github.event.pull_request.base.sha }}"
+            printf 'EVENT_NAME=%s\n' "$EVENT_NAME"
+            printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA_VALUE"
+            printf 'CHECKED_OUT_HEAD=%s\n' "$(git rev-parse HEAD)"
+            printf 'CHECKED_OUT_TREE=%s\n' "$(git rev-parse HEAD^{tree})"
+            printf 'SOURCE_BRANCH=%s\n' "$SOURCE_BRANCH"
+            printf 'PULL_REQUEST_HEAD=%s\n' "$PULL_REQUEST_HEAD"
+            printf 'PULL_REQUEST_BASE=%s\n' "$PULL_REQUEST_BASE"
           } > build/ci-identity.env
           cat build/ci-identity.env
 
@@ -128,6 +138,15 @@ jobs:
           git status --porcelain=v1
           make clean
           make check
+          # The identity is established AFTER the clean, so that the clean
+          # cannot remove it (F15).
+          mkdir -p build
+          {
+            printf 'CHECKED_OUT_HEAD=%s\n' "$(git rev-parse HEAD)"
+            printf 'CHECKED_OUT_TREE=%s\n' "$(git rev-parse HEAD^{tree})"
+            printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA_VALUE"
+            printf 'SOURCE_BRANCH=%s\n' "$SOURCE_BRANCH"
+          } > build/ci-identity.env
 
       - name: Smoke test the executable
         run: |
@@ -144,19 +163,46 @@ jobs:
           # The gate rules are the PRODUCTION rules. The workflow never
           # interprets the qualification with its own logic (R04, R05).
           make ci-gate
-          # The subject identity of the receipt must match the subject of
-          # the checked out commit. A receipt of another subject is
-          # rejected (CI05).
-          SUBJECT="$(python3 -c "
-          import json
-          receipt = json.load(open('build/evidence/receipt.json'))
-          print(receipt.get('subject_sha256') or '')
-          ")"
+          # The EXPECTED subject identity is computed by the CANONICAL
+          # production subject implementation, INDEPENDENTLY of the
+          # receipt. The predecessor read the expected subject OUT of the
+          # receipt and then validated the receipt against it, which
+          # established nothing (M1-F10, W6A).
+          #
+          # The subject identity is a content digest of the tracked
+          # qualification inputs, so it is derived from the checkout and
+          # not from any document that the run produced.
+          EXPECTED_SUBJECT="$(./bin/ci_gate --print-subject)"
+          if [ -z "$EXPECTED_SUBJECT" ]; then
+            echo "the canonical subject identity could not be computed"
+            exit 1
+          fi
+          echo "expected subject: $EXPECTED_SUBJECT"
           ./bin/ci_gate \
             --receipt build/evidence/receipt.json \
             --os "$EXPECTED_OS" \
             --arch "$EXPECTED_ARCH" \
-            --subject "$SUBJECT"
+            --subject "$EXPECTED_SUBJECT"
+
+      - name: Validate the workflow definition
+        run: |
+          set -eu
+          # The workflow is validated by a SEMANTIC validator, not by the
+          # YAML parser alone: a parser accepts a document that the
+          # runner rejects (W6).
+          #
+          # The validator is pinned to an immutable commit, and its own
+          # download is verified against a recorded digest.
+          ACTIONLINT_VERSION="1.7.7"
+          ACTIONLINT_SHA256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+          curl --fail --silent --show-error --location \
+            --output actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "actionlint.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint .github/workflows/ci.yml
+          echo "the workflow definition is valid"
 
       - name: Scan for committed secrets
         uses: gitleaks/gitleaks-action@e6dab246340401bf53eec993b8f05aebe80ac636 # v2.3.4
@@ -178,6 +224,11 @@ jobs:
           git status --short
 
       - name: Verify the patch hygiene of the committed range
+        env:
+          # The base is an event derived value, and it is passed through
+          # the ENVIRONMENT: it is never interpolated into the script
+          # itself (F11).
+          PULL_REQUEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -eu
           # The range check must cover the committed history, not only the
@@ -188,7 +239,7 @@ jobs:
           # first parent of HEAD otherwise. The range must exist: a
           # missing base is a failure of the check, never a silent pass
           # (R12).
-          BASE="${{ github.event.pull_request.base.sha }}"
+          BASE="$PULL_REQUEST_BASE_SHA"
           if [ -z "$BASE" ]; then
             BASE="$(git rev-parse HEAD~1 2>/dev/null || true)"
           fi
@@ -212,27 +263,39 @@ jobs:
       - name: Collect the qualification evidence
         run: |
           set -eu
+          # The evidence is collected on SUCCESS and on FAILURE alike: a
+          # failed run must still publish its bounded diagnostics (F15).
           mkdir -p build/ci-evidence
-          cp build/evidence/receipt.json build/ci-evidence/receipt.json
-          cp build/ci-identity.env build/ci-evidence/identity.env
-          cp build/evidence/receipt.json build/ci-evidence/subject-manifest.json
+          if [ -f build/evidence/receipt.json ]; then
+            cp build/evidence/receipt.json build/ci-evidence/receipt.json
+            # The SUBJECT MANIFEST is the actual manifest, not a copy of
+            # the receipt. The predecessor copied the receipt under that
+            # name, so the artifact claimed to be a manifest and was not
+            # one (F15).
+            ./bin/ci_gate --print-subject-manifest \
+              > build/ci-evidence/subject-manifest.txt
+          else
+            printf 'the qualification produced no receipt\n' \
+              > build/ci-evidence/receipt-missing.txt
+          fi
+          if [ -f build/ci-identity.env ]; then
+            cp build/ci-identity.env build/ci-evidence/identity.env
+          fi
           {
-            echo "os: $(uname -s)"
-            echo "arch: $(uname -m)"
-            echo "nim: $(nim --version | head -n 1)"
-            echo "nimble: $(nimble --version 2>/dev/null | head -n 1 || echo unavailable)"
-            echo "cc: $(cc --version 2>/dev/null | head -n 1 || echo unavailable)"
-            echo "git: $(git --version)"
-            echo "make: $(make --version | head -n 1)"
+            printf 'os: %s\n' "$(uname -s)"
+            printf 'arch: %s\n' "$(uname -m)"
+            printf 'nim: %s\n' "$(nim --version | head -n 1)"
+            printf 'nimble: %s\n' "$(nimble --version 2>/dev/null | head -n 1 || echo unavailable)"
+            printf 'cc: %s\n' "$(cc --version 2>/dev/null | head -n 1 || echo unavailable)"
+            printf 'git: %s\n' "$(git --version)"
+            printf 'make: %s\n' "$(make --version | head -n 1)"
           } > build/ci-evidence/toolchain.txt
-          python3 -c "
-          import json
-          receipt = json.load(open('build/evidence/receipt.json'))
-          with open('build/ci-evidence/executable-digests.json', 'w') as handle:
-              json.dump(receipt.get('executables') or [], handle, indent=2)
-          "
-          (cd build/ci-evidence && sha256sum * > SHA256SUMS) 2>/dev/null || \
-            (cd build/ci-evidence && shasum -a 256 * > SHA256SUMS)
+          # The CHECKSUM manifest excludes ITSELF. The redirection creates
+          # the file before the command runs, so a wildcard would include
+          # the checksum file in its own manifest (F15).
+          ( cd build/ci-evidence && \
+            ls | grep -v '^SHA256SUMS$' | sort | \
+            xargs shasum -a 256 > SHA256SUMS )
           cat build/ci-evidence/toolchain.txt
 
       - name: Upload the qualification evidence
@@ -242,7 +305,9 @@ jobs:
           name: eaw-qualification-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
           path: build/ci-evidence
           retention-days: 30
-          if-no-files-found: ignore
+          # A successful qualification REQUIRES its artifact. A missing
+          # artifact is a failure, never a silent pass (F15).
+          if-no-files-found: error
 
   ci-gate:
     name: EAW CI Gate
@@ -266,3 +331,46 @@ jobs:
             exit 1
           fi
           echo "QUALIFICATION: PASS"
+
+      - name: Reconcile the mandatory platform receipts
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801f16 # v4.1.8
+        with:
+          pattern: eaw-qualification-*
+          path: build/platforms
+          merge-multiple: false
+
+      - name: Require a receipt from every mandatory platform
+        env:
+          EXPECTED_PLATFORMS: linux-amd64 darwin-arm64
+        run: |
+          set -eu
+          # The aggregate gate reconciles the ACTUAL receipts of the
+          # mandatory platforms. The predecessor checked only the result
+          # of the matrix job, so a platform that produced no receipt was
+          # never noticed (F15, W6A).
+          for platform in $EXPECTED_PLATFORMS; do
+            receipt="build/platforms/eaw-qualification-${platform}-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}/receipt.json"
+            if [ ! -f "$receipt" ]; then
+              echo "the platform $platform produced no qualification receipt"
+              exit 1
+            fi
+            # The receipt of a platform must carry the platform it claims,
+            # and the subject of the checkout.
+            subject="$(./bin/ci_gate --print-subject)"
+            if [ -z "$subject" ]; then
+              echo "the canonical subject identity could not be computed"
+              exit 1
+            fi
+            case "$platform" in
+              linux-amd64) os=Linux; arch=x86_64 ;;
+              darwin-arm64) os=Darwin; arch=arm64 ;;
+              *) echo "an unknown mandatory platform"; exit 1 ;;
+            esac
+            ./bin/ci_gate \
+              --receipt "$receipt" \
+              --os "$os" \
+              --arch "$arch" \
+              --subject "$subject"
+            echo "the platform $platform reconciled"
+          done
+          echo "AGGREGATE: PASS"

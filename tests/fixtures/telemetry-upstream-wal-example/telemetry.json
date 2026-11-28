@@ -1,0 +1,12 @@
+{
+  "description": "The upstream derived exposition of a CloudNativePG instance manager at the pinned release v1.30.2. The WAL dimensions are the upstream ones: volume_max is a SEGMENT count and volume_size is a BYTE capacity.",
+  "observedAt": "2026-01-01T00:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "elephant-1",
+      "file": "elephant-1.prom",
+      "podUid": "uid-pod-elephant-1"
+    }
+  ]
+}

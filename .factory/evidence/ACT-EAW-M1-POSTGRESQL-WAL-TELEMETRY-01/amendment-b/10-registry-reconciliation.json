@@ -1,0 +1,20 @@
+{
+  "schema_version": "eaw.registry-reconciliation/v1",
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "B",
+  "addendum": "01",
+  "entry_registry_entries": 190,
+  "entry_unique_mandatory_obligations": 150,
+  "entry_duplicate_registrations": 40,
+  "entry_explanation": "the M1 and CI family was appended twice to the registry",
+  "registry_entries": 156,
+  "unique_mandatory_obligations": 156,
+  "duplicate_registry_ids": [],
+  "satisfied_mandatory_obligations": 156,
+  "distinct_executed_witness_ids": 156,
+  "distinct_witness_case_pairs": 207,
+  "assertion_records": 710,
+  "declared_mandatory_ids": 156,
+  "registry_sha256": "239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680",
+  "note": "the validator does NOT hardcode an expected count; it rejects a duplicated identity"
+}

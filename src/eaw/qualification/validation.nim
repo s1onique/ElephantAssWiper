@@ -98,6 +98,42 @@ proc validateRecords*(records: seq[JsonNode]): RecordResult =
     return
   result.ok = true
 
+proc evaluateRegistry*(): RecordResult =
+  ## Validates the mandatory witness registry itself.
+  ##
+  ## A duplicated mandatory identity is an INVALID REGISTRY, not additional
+  ## coverage. The qualification rejects it before it begins, so a repeated
+  ## registration can never inflate the mandatory count and hide a genuine
+  ## coverage gap (F17, W0C).
+  ##
+  ## The validator does NOT hardcode an expected count. The registry is the
+  ## authority on how many obligations exist; the validator only enforces
+  ## that the registry is well formed.
+  let duplicates = duplicateWitnessIds()
+  if duplicates.len > 0:
+    result.problems.add "the mandatory registry registers the same " &
+      "obligations more than once: " & duplicates.join(", ")
+    result.ok = false
+    return
+  var ids: seq[string] = @[]
+  for witness in allWitnesses():
+    if witness.id.len == 0:
+      result.problems.add "a mandatory obligation carries no identity"
+      result.ok = false
+      return
+    if witness.suite.len == 0:
+      result.problems.add "the mandatory obligation '" & witness.id &
+        "' carries no suite"
+      result.ok = false
+      return
+    if witness.caseId.len == 0:
+      result.problems.add "the mandatory obligation '" & witness.id &
+        "' carries no case identity"
+      result.ok = false
+      return
+    ids.add witness.id
+  result.ok = true
+
 proc evaluateCoverage*(executedIds: seq[string]): CoverageResult =
   ## Compares the executed identities with the mandatory registry.
   ##
@@ -107,15 +143,19 @@ proc evaluateCoverage*(executedIds: seq[string]): CoverageResult =
   ## The reconciliation uses the registry's suite and case identity, not the
   ## bare witness identifier: a witness emitted by the wrong suite does not
   ## satisfy its obligation (R04).
+  ##
+  ## The comparison is against the DISTINCT mandatory identities. A repeated
+  ## execution of the same obligation is not an additional obligation
+  ## (F17, W0C).
   var known: seq[string] = @[]
-  for witness in allWitnesses():
-    known.add witness.id
+  for id in uniqueWitnessIds():
+    known.add id
   for id in executedIds:
     if id notin known:
       result.unknown.add id
-  for witness in allWitnesses():
-    if witness.id notin executedIds:
-      result.missing.add witness.id
+  for id in uniqueWitnessIds():
+    if id notin executedIds:
+      result.missing.add id
   if result.missing.len > 0:
     result.problems.add "the mandatory witnesses were not executed: " &
       result.missing.join(", ")

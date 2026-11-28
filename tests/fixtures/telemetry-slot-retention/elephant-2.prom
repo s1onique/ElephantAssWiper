@@ -4,36 +4,30 @@ cnpg_collector_up{cluster="elephant"} 1
 # HELP cnpg_collector_postgres_version Postgres version
 # TYPE cnpg_collector_postgres_version gauge
 cnpg_collector_postgres_version{cluster="elephant",full="16.4"} 16.4
-# HELP cnpg_collector_pg_replication_in_recovery Whether the instance is in recovery
-# TYPE cnpg_collector_pg_replication_in_recovery gauge
-cnpg_collector_pg_replication_in_recovery 1
-# HELP cnpg_collector_pg_replication_is_wal_receiver_up Whether the instance wal_receiver is up
-# TYPE cnpg_collector_pg_replication_is_wal_receiver_up gauge
-cnpg_collector_pg_replication_is_wal_receiver_up 1
-# HELP cnpg_collector_pg_replication_lag Replication lag behind primary in seconds
-# TYPE cnpg_collector_pg_replication_lag gauge
-cnpg_collector_pg_replication_lag 3
-# HELP cnpg_collector_pg_stat_replication_replay_lag_seconds Time elapsed between flushing recent WAL locally and receiving notification that this standby server has written, flushed and applied it
-# TYPE cnpg_collector_pg_stat_replication_replay_lag_seconds gauge
-cnpg_collector_pg_stat_replication_replay_lag_seconds{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3
-# HELP cnpg_collector_pg_stat_replication_replay_diff_bytes Difference in bytes from the last write-ahead log location replayed into the database on this standby server
-# TYPE cnpg_collector_pg_stat_replication_replay_diff_bytes gauge
-cnpg_collector_pg_stat_replication_replay_diff_bytes{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3145728
-# HELP cnpg_collector_pg_stat_replication_flush_diff_bytes Difference in bytes from the last write-ahead log location flushed to disk by this standby server
-# TYPE cnpg_collector_pg_stat_replication_flush_diff_bytes gauge
-cnpg_collector_pg_stat_replication_flush_diff_bytes{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3145728
-# HELP cnpg_collector_pg_replication_slots_pg_wal_lsn_diff Replication lag in bytes
-# TYPE cnpg_collector_pg_replication_slots_pg_wal_lsn_diff gauge
-cnpg_collector_pg_replication_slots_pg_wal_lsn_diff{database="app",slot_name="elephant_2",slot_type="physical"} 3145728
-# HELP cnpg_collector_pg_replication_slots_active Flag indicating whether the slot is active
-# TYPE cnpg_collector_pg_replication_slots_active gauge
-cnpg_collector_pg_replication_slots_active{database="app",slot_name="elephant_2",slot_type="physical"} 1
+# HELP cnpg_pg_replication_in_recovery Whether the instance is in recovery
+# TYPE cnpg_pg_replication_in_recovery gauge
+cnpg_pg_replication_in_recovery 1
+# HELP cnpg_pg_replication_is_wal_receiver_up Whether the instance wal_receiver is up
+# TYPE cnpg_pg_replication_is_wal_receiver_up gauge
+cnpg_pg_replication_is_wal_receiver_up 1
+# HELP cnpg_pg_replication_lag Replication lag behind primary in seconds
+# TYPE cnpg_pg_replication_lag gauge
+cnpg_pg_replication_lag 3
+# HELP cnpg_pg_stat_replication_replay_lag_seconds Time elapsed between flushing recent WAL locally and receiving notification that this standby server has written, flushed and applied it
+# TYPE cnpg_pg_stat_replication_replay_lag_seconds gauge
+cnpg_pg_stat_replication_replay_lag_seconds{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3
+# HELP cnpg_pg_stat_replication_replay_diff_bytes Difference in bytes from the last write-ahead log location replayed into the database on this standby server
+# TYPE cnpg_pg_stat_replication_replay_diff_bytes gauge
+cnpg_pg_stat_replication_replay_diff_bytes{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3145728
+# HELP cnpg_pg_stat_replication_flush_diff_bytes Difference in bytes from the last write-ahead log location flushed to disk by this standby server
+# TYPE cnpg_pg_stat_replication_flush_diff_bytes gauge
+cnpg_pg_stat_replication_flush_diff_bytes{application_name="elephant-2",client_addr="10.0.0.2",client_port="5432",usename="streaming_replica"} 3145728
 # HELP cnpg_collector_pg_wal Total size in bytes of WAL segments
 # TYPE cnpg_collector_pg_wal gauge
 cnpg_collector_pg_wal{value="count"} 3
 cnpg_collector_pg_wal{value="size"} 5.0331648e+07
-cnpg_collector_pg_wal{value="volume_max"} 2.147483648e+09
-cnpg_collector_pg_wal{value="volume_size"} 1.073741824e+10
+cnpg_collector_pg_wal{value="volume_max"} 128
+cnpg_collector_pg_wal{value="volume_size"} 2.147483648e+09
 # HELP cnpg_collector_pg_wal_archive_status Number of WAL segments in the archive status directory
 # TYPE cnpg_collector_pg_wal_archive_status gauge
 cnpg_collector_pg_wal_archive_status{value="done"} 2

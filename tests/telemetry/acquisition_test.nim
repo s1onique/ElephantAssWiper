@@ -17,8 +17,11 @@ when defined(posix):
 import ../../src/eaw/adapters/metrics_fixture
 import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
+import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/adapters/metrics_http
+import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry_assessment
 import ../support/harness
 import ../support/registry
@@ -28,15 +31,15 @@ const
     # HELP cnpg_collector_up 1 if PostgreSQL is up, 0 otherwise.
     # TYPE cnpg_collector_up gauge
     cnpg_collector_up{cluster="elephant"} 1
-    # HELP cnpg_collector_pg_replication_in_recovery Whether the instance is in recovery
-    # TYPE cnpg_collector_pg_replication_in_recovery gauge
-    cnpg_collector_pg_replication_in_recovery 1
-    # HELP cnpg_collector_pg_replication_slots_pg_wal_lsn_diff Replication lag in bytes
-    # TYPE cnpg_collector_pg_replication_slots_pg_wal_lsn_diff gauge
-    cnpg_collector_pg_replication_slots_pg_wal_lsn_diff{database="app",slot_name="elephant_2",slot_type="physical"} 2147483648
-    # HELP cnpg_collector_pg_replication_slots_active Flag indicating whether the slot is active
-    # TYPE cnpg_collector_pg_replication_slots_active gauge
-    cnpg_collector_pg_replication_slots_active{database="app",slot_name="elephant_2",slot_type="physical"} 0
+    # HELP cnpg_pg_replication_in_recovery Whether the instance is in recovery
+    # TYPE cnpg_pg_replication_in_recovery gauge
+    cnpg_pg_replication_in_recovery 1
+    # HELP cnpg_pg_replication_slots_pg_wal_lsn_diff Replication lag in bytes
+    # TYPE cnpg_pg_replication_slots_pg_wal_lsn_diff gauge
+    cnpg_pg_replication_slots_pg_wal_lsn_diff{database="app",slot_name="elephant_2",slot_type="physical"} 2147483648
+    # HELP cnpg_pg_replication_slots_active Flag indicating whether the slot is active
+    # TYPE cnpg_pg_replication_slots_active gauge
+    cnpg_pg_replication_slots_active{database="app",slot_name="elephant_2",slot_type="physical"} 0
     """
 
 var serverHandle: SocketHandle
@@ -65,6 +68,10 @@ var serverThread: Thread[void]
   ##
   ## The handle is created at module scope, because a ``Thread`` is not
   ## copyable and therefore cannot be assigned from a local variable.
+
+proc fixturesRoot(): string =
+  ## The root of the test fixtures.
+  currentSourcePath().parentDir().parentDir().parentDir() / "tests" / "fixtures"
 
 proc serveOnce() {.thread, nimcall, gcsafe.} =
   ## Answers ONE request with the configured status and body.
@@ -175,6 +182,26 @@ proc runAcquisitionWitnesses*(harness: Harness) =
       oversizedResult.outcome == hoTooLarge,
       "got " & $oversizedResult.outcome)
 
+  # The ACQUISITION CONFIGURATION. The explicit configuration of the
+  # endpoints is read, and a malformed configuration is a PROBLEM, never
+  # an empty list of endpoints (W2, M1-F03).
+  harness.setCase("telemetry-acquisition")
+  let (config, configProblems) = metricsEndpointConfig(
+    fixturesRoot() / "http-endpoints.json")
+  harness.check("M131", "the endpoint configuration loads",
+    configProblems.len == 0, "the configuration reported a problem")
+  harness.check("M131", "the endpoint configuration names an endpoint",
+    config.len == 1, "the configuration held " & $config.len & " endpoints")
+  if config.len > 0:
+    harness.check("M131", "the endpoint configuration keeps the TLS verification",
+      config[0].verifyTls, "the TLS verification was disabled")
+  let (missingConfig, missingProblems) = metricsEndpointConfig(
+    fixturesRoot() / "no-such-endpoints.json")
+  harness.check("M131", "a missing endpoint configuration is a problem",
+    missingProblems.len > 0, "the missing configuration was accepted")
+  harness.check("M131", "a missing endpoint configuration yields no endpoint",
+    missingConfig.len == 0, "the missing configuration yielded endpoints")
+
   # M139 the fixture and the HTTP path feed identical logic.
   harness.setCase("telemetry-acquisition")
   let (httpPort, httpStarted) = startTestServer(TestBody, "HTTP/1.1 200 OK")
@@ -197,18 +224,94 @@ proc runAcquisitionWitnesses*(harness: Harness) =
       "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c1", "fixture")
     harness.check("M139", "both paths observe the same recovery role",
       httpInstance.inRecovery.value == fixtureInstance.inRecovery.value)
+    # The EVIDENCE STATE is compared as well: two paths that agree on a
+    # value but disagree on its authority did NOT feed identical logic.
+    harness.check("M139", "both paths observe the same recovery role state",
+      httpInstance.inRecovery.state == fixtureInstance.inRecovery.state,
+      "http " & $httpInstance.inRecovery.state & ", fixture " &
+        $fixtureInstance.inRecovery.state)
     harness.check("M139", "both paths observe the same slot count",
       httpInstance.slots.len == fixtureInstance.slots.len,
       "http " & $httpInstance.slots.len & ", fixture " &
         $fixtureInstance.slots.len)
-    harness.check("M139", "both paths observe the same retention distance",
-      httpInstance.slots[0].retentionDistance.value ==
-        fixtureInstance.slots[0].retentionDistance.value,
-      "http " & $httpInstance.slots[0].retentionDistance.value &
-        ", fixture " & $fixtureInstance.slots[0].retentionDistance.value)
-    harness.check("M139", "both paths observe the same slot activity",
-      httpInstance.slots[0].active.value ==
-        fixtureInstance.slots[0].active.value)
+    if httpInstance.slots.len > 0 and fixtureInstance.slots.len > 0:
+      harness.check("M139", "both paths observe the same retention distance",
+        httpInstance.slots[0].retentionDistance.value ==
+          fixtureInstance.slots[0].retentionDistance.value,
+        "http " & $httpInstance.slots[0].retentionDistance.value &
+          ", fixture " & $fixtureInstance.slots[0].retentionDistance.value)
+      harness.check("M139", "both paths observe the same retention state",
+        httpInstance.slots[0].retentionDistance.state ==
+          fixtureInstance.slots[0].retentionDistance.state,
+        "http " & $httpInstance.slots[0].retentionDistance.state &
+          ", fixture " & $fixtureInstance.slots[0].retentionDistance.state)
+      harness.check("M139", "both paths observe the same slot activity",
+        httpInstance.slots[0].active.value ==
+          fixtureInstance.slots[0].active.value)
+      harness.check("M139", "both paths observe the same slot activity state",
+        httpInstance.slots[0].active.state ==
+          fixtureInstance.slots[0].active.state,
+        "http " & $httpInstance.slots[0].active.state & ", fixture " &
+          $fixtureInstance.slots[0].active.state)
+
+  # M144 the HTTP acquisition path reaches the PRODUCTION collector.
+  #
+  # The predecessor implementation had an HTTP adapter that NO command
+  # ever reached: the only operational option was the offline fixture
+  # (M1-F03).
+  harness.setCase("telemetry-acquisition")
+  let (httpPort2, httpStarted2) = startTestServer(TestBody, "HTTP/1.1 200 OK")
+  harness.check("M144", "the loopback test server starts", httpStarted2,
+    "the loopback test server did not start")
+  if httpStarted2:
+    var binding: EndpointBinding
+    binding.config = HttpConfig(
+      url: "http://127.0.0.1:" & $httpPort2 & "/metrics",
+      connectTimeoutMs: 2000, requestTimeoutMs: 5000,
+      maxBodyBytes: 1024 * 1024, maxDecompressedBytes: 1024 * 1024,
+      verifyTls: true)
+    binding.instanceName = "elephant-2"
+    binding.podUid = "uid-pod-elephant-2"
+    let (collection, problems) = acquireTelemetryOverHttp(@[binding],
+      "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-http")
+    harness.check("M144", "the HTTP acquisition reports no problem",
+      problems.len == 0, "the acquisition reported a problem")
+    harness.check("M144", "the HTTP acquisition produces an instance",
+      collection.instances.len == 1,
+      "the acquisition produced " & $collection.instances.len & " instances")
+    if collection.instances.len > 0:
+      let acquired = collection.instances[0]
+      harness.check("M144", "the acquired instance is bound to its endpoint",
+        acquired.instanceName == "elephant-2" and
+          acquired.podUid == "uid-pod-elephant-2",
+        "the acquired instance carries another identity")
+      harness.check("M144", "the acquired instance is available",
+        acquired.available.state == esObserved and acquired.available.value,
+        "the acquired instance was not available")
+      # The HTTP path feeds the SAME production collector: the recovery
+      # role of the exposition is recognised.
+      harness.check("M144", "the acquired instance carries the recovery role",
+        acquired.inRecovery.state == esObserved,
+        "got " & $acquired.inRecovery.state)
+      harness.check("M144", "the acquired instance carries the slot",
+        acquired.slots.len == 1, "the acquired instance carried " &
+          $acquired.slots.len & " slots")
+    # The acquisition of an UNREACHABLE endpoint is a distinct failure,
+    # and it never becomes an empty exposition.
+    var deadBinding: EndpointBinding
+    deadBinding.config = HttpConfig(
+      url: "http://127.0.0.1:1/metrics", connectTimeoutMs: 500,
+      requestTimeoutMs: 1000, maxBodyBytes: 4096, verifyTls: true)
+    deadBinding.instanceName = "elephant-1"
+    deadBinding.podUid = "uid-pod-elephant-1"
+    let (deadCollection, deadProblems) = acquireTelemetryOverHttp(
+      @[deadBinding], "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-dead")
+    harness.check("M144", "an unreachable endpoint is reported",
+      deadProblems.len > 0, "the unreachable endpoint was not reported")
+    harness.check("M144", "an unreachable endpoint is not an empty exposition",
+      deadCollection.instances.len == 1 and
+        deadCollection.instances[0].available.state != esObserved,
+      "the unreachable endpoint produced an empty instance")
 
   # The credentials of a URL never reach the output.
   let credentialUrl = sanitizedUrl("http://user:secret@127.0.0.1:9187/metrics")

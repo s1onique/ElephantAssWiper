@@ -1,0 +1,11 @@
+{
+  "description": "The explicit configuration of the instance exporter endpoints. The URL host names the CNPG instance, and the acquisition binds the endpoint to that instance of the observed topology.",
+  "endpoints": [
+    {
+      "url": "http://elephant-1:9187/metrics",
+      "connectTimeoutMs": 2000,
+      "requestTimeoutMs": 5000,
+      "maxBodyBytes": 1048576
+    }
+  ]
+}

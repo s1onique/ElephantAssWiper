@@ -1,0 +1,20 @@
+{
+  "schema_version": "eaw.subject-reconciliation/v1",
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "B",
+  "addendum": "01",
+  "subject_authority": "git",
+  "expected_tracked_qualification_paths": 193,
+  "parsed_git_index_paths": 193,
+  "hashed_subject_paths": 193,
+  "published_manifest_paths": 193,
+  "sets_are_equal": true,
+  "uncovered_tracked_paths": [],
+  "published_paths_absent_from_the_index": [],
+  "duplicate_published_paths": [],
+  "entries_without_a_content_digest": [],
+  "subject_sha256": "eebd6eba78b6cf5b50c2daef31f6c4a585f7fa37247ddf6df9d2a1419a83adc2",
+  "entry_subject_files": 1,
+  "entry_subject_authority": "git",
+  "entry_reproduction": "the NUL delimited listing was split on a newline"
+}

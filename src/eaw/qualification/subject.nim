@@ -139,8 +139,8 @@ proc walkSubject(root: string): seq[SubjectEntry] =
       result.add(SubjectEntry(path: relative, mode: modeOf(path),
         digest: sha256File(path)))
 
-proc gitLines(root: string; args: seq[string]): (seq[string], bool) =
-  ## Runs a read-only Git command and returns its output lines.
+proc gitRecords(root: string; args: seq[string]): (seq[string], bool) =
+  ## Runs a read-only Git command and returns its NUL delimited records.
   ##
   ## Git is consulted through the bounded process runner, so a hanging Git
   ## cannot block the qualification. The argument vector is never a command
@@ -149,6 +149,11 @@ proc gitLines(root: string; args: seq[string]): (seq[string], bool) =
   ## The second result reports whether the command SUCCEEDED. A Git command
   ## that fails is never treated as an empty result: an empty result and a
   ## failed command are different facts (B04).
+  ##
+  ## The output is split on the NUL byte and NEVER on a newline. A Git
+  ## listing is NUL delimited, and a path that contains a newline is a
+  ## legitimate path: splitting the producer's delimiter on a different
+  ## delimiter collapses the whole listing into one record (F16).
   let executable = findExe("git")
   if executable.len == 0:
     return (@[], false)
@@ -158,11 +163,11 @@ proc gitLines(root: string; args: seq[string]): (seq[string], bool) =
     return (@[], false)
   if execution.exitCode != 0:
     return (@[], false)
-  var lines: seq[string] = @[]
-  for line in execution.stdout.splitLines():
-    if line.len > 0:
-      lines.add(line)
-  (lines, true)
+  var records: seq[string] = @[]
+  for record in execution.stdout.split('\x00'):
+    if record.len > 0:
+      records.add(record)
+  (records, true)
 
 proc isGitRepository*(root: string): bool =
   ## True when the root carries a Git repository.
@@ -187,27 +192,43 @@ proc gitManifest*(root: string): (seq[SubjectEntry], bool) =
     return (@[], false)
   # The NUL delimited output is used: a newline delimited listing cannot
   # represent a path that contains a newline (B04).
-  let (output, ok) = gitLines(root, @["ls-files", "--stage", "-z"])
+  let (records, ok) = gitRecords(root, @["ls-files", "--stage", "-z"])
   if not ok:
     # The Git command FAILED. That is not an empty manifest: it is a
     # failure of the authority, and the caller must not silently downgrade
     # to a weaker, filesystem-derived subject (B04).
     return (@[], false)
-  if output.len == 0:
+  if records.len == 0:
     # The manifest is genuinely empty: the repository tracks no file at all.
     return (@[], true)
   var entries: seq[SubjectEntry] = @[]
-  for line in output:
+  var seen: seq[string] = @[]
+  for record in records:
     # The format is "<mode> <sha> <stage>\t<path>", NUL delimited.
-    let tab = line.find('\t')
+    let tab = record.find('\t')
     if tab < 0:
-      continue
-    let meta = line[0 ..< tab]
-    let path = line[tab + 1 .. ^1]
+      # A malformed record is REJECTED. Skipping it would let the subject
+      # silently omit a tracked input (F16).
+      return (@[], false)
+    let meta = record[0 ..< tab]
+    let path = record[tab + 1 .. ^1]
+    if path.len == 0:
+      return (@[], false)
     let parts = meta.split(' ')
-    if parts.len < 2:
-      continue
+    if parts.len != 3:
+      return (@[], false)
+    # The stage must be resolved. A conflicted index carries stages 1, 2
+    # and 3 and therefore has no single authoritative content, so the
+    # qualification fails closed on it (F16, W0B).
+    if parts[2] != "0":
+      return (@[], false)
+    if parts[0].len != 6:
+      return (@[], false)
     let relative = path.replace("\\", "/")
+    if relative in seen:
+      # A duplicated path is a malformed index, not a second subject entry.
+      return (@[], false)
+    seen.add(relative)
     if isExcluded(relative):
       continue
     let absolute = root / relative
@@ -250,6 +271,44 @@ proc subjectManifest*(root: string): SubjectManifest =
   result.entries.sort(proc(a, b: SubjectEntry): int = cmp(a.path, b.path))
   for rule in SubjectExclusions:
     result.excluded.add rule
+
+proc reconcileSubjectPaths*(root: string; manifest: SubjectManifest):
+                           seq[string] =
+  ## The tracked paths that the subject FAILED to cover.
+  ##
+  ## The conservation invariant of the subject is a set EQUALITY:
+  ##
+  ##   expected tracked qualification paths
+  ##     = successfully parsed Git index paths
+  ##     = successfully hashed subject paths
+  ##     = published manifest paths
+  ##
+  ## This procedure reports every eligible tracked path that the published
+  ## manifest does not cover. An EMPTY result is the proof of the
+  ## invariant; a non-empty result is a subject that shrank (F16, W0B).
+  ##
+  ## The comparison is against the Git index itself, so an omitted path is
+  ## detected even when the whole subject is wrong.
+  if manifest.authority != saGit:
+    return @[]
+  let (records, ok) = gitRecords(root, @["ls-files", "--stage", "-z"])
+  if not ok:
+    return @["the Git index could not be acquired"]
+  var published: seq[string] = @[]
+  for entry in manifest.entries:
+    published.add entry.path
+  var missing: seq[string] = @[]
+  for record in records:
+    let tab = record.find('\t')
+    if tab < 0:
+      missing.add "a malformed Git index record"
+      continue
+    let relative = record[tab + 1 .. ^1].replace("\\", "/")
+    if isExcluded(relative):
+      continue
+    if relative notin published:
+      missing.add relative
+  missing
 
 proc `$`*(authority: SubjectAuthority): string =
   case authority

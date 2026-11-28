@@ -10,7 +10,7 @@
 ## channel and the independent completion facts (PROC-01 to
 ## PROC-12).
 
-import std/[os, monotimes]
+import std/os
 
 when defined(posix):
   import posix

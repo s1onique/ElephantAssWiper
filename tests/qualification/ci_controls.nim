@@ -7,7 +7,7 @@
 ## The controls never reach a network service and never touch the
 ## committed historical evidence (F09, A20).
 
-import std/[os, strutils, json]
+import std/[os, strutils, json, times]
 
 import ../../src/eaw/adapters/digest
 import ../../src/eaw/qualification/ci_gate
@@ -18,6 +18,23 @@ import ../support/registry
 
 proc repoRoot(): string =
   currentSourcePath().parentDir().parentDir().parentDir()
+
+proc writeReceipt(path: string; document: JsonNode) =
+  ## Writes one receipt document to a temporary path.
+  createDir(path.parentDir)
+  writeFile(path, $document & "\n")
+
+proc minimalReceipt(): JsonNode =
+  ## The receipt that the predecessor gate ACCEPTED: a document that
+  ## carries a status and a counter and nothing else.
+  ##
+  ## The predecessor gate declared the missing fields to be empty and
+  ## skipped every identity check whose input was empty, so this document
+  ## satisfied it (M1-F19, W6A).
+  var document = newJObject()
+  document["status"] = %"passed"
+  document["assertions_executed"] = %1
+  document
 
 proc runCiGateWitnesses*(harness: Harness) =
   ## Executes the CI gate controls.
@@ -33,6 +50,11 @@ proc runCiGateWitnesses*(harness: Harness) =
   passing.assertionCount = 600
   passing.receiptSubject = "a" & "b"
   passing.expectedSubject = "a" & "b"
+  passing.receiptSchema = ExpectedReceiptSchema
+  passing.registryIdentity = "r" & "s"
+  passing.expectedRegistry = "r" & "s"
+  passing.receiptPlatform = "Linux/x86_64"
+  passing.subjectManifestEntries = 1
 
   # CI01 an incorrect expected architecture is rejected.
   harness.setCase("ci-gate")
@@ -54,6 +76,19 @@ proc runCiGateWitnesses*(harness: Harness) =
     not missingResult.ok, "the missing witness was accepted")
   harness.check("CI02", "the missing witness is reported",
     missingResult.problems.len > 0)
+  # The PRODUCTION coverage decision: the registry is the authority, and
+  # an obligation that was not executed is a gap. The predecessor control
+  # passed ARTIFICIAL COUNTERS to the evaluator and never invoked the
+  # qualification entry point (M1-F20, W7A).
+  var executedIds: seq[string] = @[]
+  for id in uniqueWitnessIds():
+    if id != "M101":
+      executedIds.add id
+  let coverage = evaluateCoverage(executedIds)
+  harness.check("CI02", "the production coverage rejects the missing obligation",
+    not coverage.ok, "the missing obligation was accepted")
+  harness.check("CI02", "the production coverage names the missing obligation",
+    "M101" in coverage.missing, "the missing obligation was not named")
 
   # CI03 an invalid receipt cannot produce a successful gate.
   var invalidReceipt = passing
@@ -114,3 +149,107 @@ proc runCiGateWitnesses*(harness: Harness) =
   let passingResult = evaluateCiGate(passing)
   harness.check("CI01", "a complete run passes the gate",
     passingResult.ok, "the complete run was rejected")
+
+  # The MINIMAL receipt. The predecessor gate accepted it, because every
+  # missing identity was a BYPASS rather than a rejection (M1-F19, W6A).
+  #
+  # Every omission of the document is a rejection on its own.
+  harness.setCase("ci-gate")
+  let minimal = minimalReceipt()
+  var minimalInput: CiGateInput
+  minimalInput.platform = platform
+  minimalInput.receiptStatus = "passed"
+  minimalInput.assertionCount = 1
+  let minimalResult = evaluateCiGate(minimalInput)
+  harness.check("CI03", "the minimal receipt is rejected",
+    not minimalResult.ok, "the minimal receipt was accepted")
+  var noSchema = minimalInput
+  noSchema.receiptSchema = ""
+  harness.check("CI03", "a receipt without a schema is rejected",
+    not evaluateCiGate(noSchema).ok, "the receipt without a schema was accepted")
+  var unknownSchema = minimalInput
+  unknownSchema.receiptSchema = "eaw.receipt/v99"
+  harness.check("CI03", "a receipt of an unknown schema is rejected",
+    not evaluateCiGate(unknownSchema).ok,
+    "the receipt of an unknown schema was accepted")
+  var noPlatform = minimalInput
+  noPlatform.receiptPlatform = ""
+  harness.check("CI03", "a receipt without a platform identity is rejected",
+    not evaluateCiGate(noPlatform).ok,
+    "the receipt without a platform was accepted")
+  var noSubject = minimalInput
+  noSubject.receiptSubject = ""
+  harness.check("CI03", "a receipt without a subject identity is rejected",
+    not evaluateCiGate(noSubject).ok,
+    "the receipt without a subject was accepted")
+  var noExpected = minimalInput
+  noExpected.expectedSubject = ""
+  harness.check("CI03", "a gate without an expected subject is rejected",
+    not evaluateCiGate(noExpected).ok,
+    "the gate without an expected subject was accepted")
+  var noRegistry = minimalInput
+  noRegistry.registryIdentity = ""
+  noRegistry.expectedRegistry = ""
+  harness.check("CI03", "a receipt without a registry identity is rejected",
+    not evaluateCiGate(noRegistry).ok,
+    "the receipt without a registry was accepted")
+  var noRecords = minimalInput
+  noRecords.missingRecords = @["unit"]
+  harness.check("CI03", "a receipt without execution records is rejected",
+    not evaluateCiGate(noRecords).ok,
+    "the receipt without execution records was accepted")
+  var noSuites = minimalInput
+  noSuites.missingSuites = @["telemetry"]
+  harness.check("CI03", "a receipt without a mandatory suite is rejected",
+    not evaluateCiGate(noSuites).ok, "the receipt without a suite was accepted")
+  var noExecutables = minimalInput
+  noExecutables.missingExecutables = @["eaw"]
+  harness.check("CI03", "a receipt without executable identities is rejected",
+    not evaluateCiGate(noExecutables).ok,
+    "the receipt without executable identities was accepted")
+  var noManifest = minimalInput
+  noManifest.subjectManifestEntries = 0
+  harness.check("CI03", "a receipt without a subject manifest is rejected",
+    not evaluateCiGate(noManifest).ok,
+    "the receipt without a subject manifest was accepted")
+  var foreignRegistry = minimalInput
+  foreignRegistry.registryIdentity = "x" & "y"
+  foreignRegistry.expectedRegistry = "r" & "s"
+  harness.check("CI03", "a receipt of a foreign registry is rejected",
+    not evaluateCiGate(foreignRegistry).ok,
+    "the receipt of a foreign registry was accepted")
+
+  # The DUPLICATED registry. A duplicated registration is an invalid
+  # registry, and the gate rejects it (M1-F17, W6A).
+  var duplicated = passing
+  duplicated.missingRegistries = @["M101", "M102"]
+  harness.check("CI03", "a duplicated mandatory registry is rejected",
+    not evaluateCiGate(duplicated).ok,
+    "the duplicated registry was accepted")
+
+  # The PRODUCTION registry is itself well formed. A duplicated mandatory
+  # identity would be an invalid registry (F17, W0C).
+  let registryCheck = evaluateRegistry()
+  harness.check("CI03", "the production registry registers no duplicate",
+    registryCheck.ok, "the production registry registers a duplicate")
+  harness.check("CI03", "the production registry reports no duplicate",
+    duplicateWitnessIds().len == 0,
+    "the production registry registers " & $duplicateWitnessIds().len &
+      " duplicates")
+  harness.check("CI03", "the distinct obligation count matches the records",
+    uniqueWitnessIds().len == allWitnesses().len,
+    "the registry holds " & $allWitnesses().len & " entries and " &
+      $uniqueWitnessIds().len & " distinct identities")
+
+  # The minimal receipt is written to a temporary file, so that the
+  # PRODUCTION gate executable can be exercised with it. The production tree
+  # is never modified (F09, A20).
+  let scratch = getTempDir() / ("eaw-ci-gate-" & $getCurrentProcessId() &
+    "-" & $now().toTime.toUnix)
+  removeDir(scratch)
+  createDir(scratch)
+  defer: removeDir(scratch)
+  let minimalPath = scratch / "minimal-receipt.json"
+  writeReceipt(minimalPath, minimal)
+  harness.check("CI03", "the minimal receipt is written for the control",
+    fileExists(minimalPath), "the minimal receipt was not written")

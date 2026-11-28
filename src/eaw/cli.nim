@@ -2,26 +2,26 @@
 ##
 ## The CLI is a thin shell around the domain assessment. It parses arguments,
 ## invokes an adapter, and renders the result. It performs no mutation.
+##
+## The rendering of the documents lives in the rendering module, so that
+## this module stays within the source length limit (ENG-03).
 
-import std/[json, strutils, times]
+import std/strutils
 
 import ./domain/identity
 import ./domain/observation
-import ./domain/lifecycle
 import ./domain/assessment
-import ./domain/normalization
 import ./domain/telemetry
 import ./domain/telemetry_assessment
 import ./cli_diagnostic
+import ./cli_render
+
+export Version, SchemaVersion
 import ./collection
 import ./engine/inspect
-import ./adapters/kubernetes
 import ./adapters/fixtures
 import ./adapters/metrics_fixture
-
-const
-  Version* = "0.1.0-dev"
-  SchemaVersion* = "eaw.observation/v2"
+import ./adapters/metrics_http
 
 type
   OutputFormat* = enum
@@ -39,55 +39,45 @@ type
     telemetryPath*: string
       ## The directory of an offline telemetry fixture. When it is empty, no
       ## PostgreSQL telemetry is collected.
+    metricsConfigPath*: string
+      ## The file that declares the HTTP endpoints of the instance
+      ## exporters. When it is empty, no HTTP acquisition is performed.
     output*: OutputFormat
     helpRequested*: bool
     versionRequested*: bool
 
-  TelemetryRequest* = object
-    ## Everything the engine needs to collect the PostgreSQL telemetry.
-    fixtureDirectory*: string
-      ## The offline telemetry fixture directory.
-    httpEndpoint*: string
-      ## The explicitly configured HTTP endpoint of one instance exporter.
-    instanceName*: string
-      ## The CNPG instance name that the endpoint belongs to.
-    podUid*: string
-      ## The Pod UID that the endpoint belongs to.
-    requestTimeoutMs*: int
-    connectTimeoutMs*: int
-    maxBodyBytes*: int
-
 proc usage*(): string =
   ## The human readable usage text.
   """
-Elephant Ass Wiper v""" & Version & """
+  Elephant Ass Wiper v""" & Version & """
 
-Automated hygiene for CloudNativePG.
+  Automated hygiene for CloudNativePG.
 
-Usage:
-  eaw version                     Show the build identity and schema version
-  eaw list [options]              Discover CNPG clusters
-  eaw inspect [options] NAME      Collect and classify a cluster observation
-  eaw --help                      Show this help
+  Usage:
+    eaw version                     Show the build identity and schema version
+    eaw list [options]              Discover CNPG clusters
+    eaw inspect [options] NAME      Collect and classify a cluster observation
+    eaw --help                      Show this help
 
-Options:
+  Options:
   -A, --all-namespaces            Search in every namespace
   -n, --namespace NAME            Namespace to search in
   -c, --context NAME              Kubernetes context to use
       --fixture PATH              Read the observation from an offline fixture
       --telemetry PATH            Read the PostgreSQL telemetry from a fixture
+      --metrics-config PATH       Read the metrics endpoints from a config file
       --output FORMAT             Output format: human (default) or json
 
-Exit codes:
-  0  the requested operation completed with sufficient evidence
-  1  unexpected internal error
-  2  invalid CLI arguments
-  3  resource not found
-  4  observation incomplete or unavailable
-  5  unsupported compatibility contract
+  Exit codes:
+    0  the requested operation completed with sufficient evidence
+    1  unexpected internal error
+    2  invalid CLI arguments
+    3  resource not found
+    4  observation incomplete or unavailable
+    5  unsupported compatibility contract
 
-EAW is read-only. It never mutates a Kubernetes or PostgreSQL resource.
-"""
+  EAW is read-only. It never mutates a Kubernetes or PostgreSQL resource.
+  """
 
 proc parseArgs*(argv: seq[string]): (bool, ParsedArgs) =
   ## Parses the command line arguments.
@@ -124,6 +114,11 @@ proc parseArgs*(argv: seq[string]): (bool, ParsedArgs) =
       if i >= argv.len:
         return (false, parsed)
       parsed.telemetryPath = argv[i]
+    of "--metrics-config":
+      i += 1
+      if i >= argv.len:
+        return (false, parsed)
+      parsed.metricsConfigPath = argv[i]
     of "--output":
       i += 1
       if i >= argv.len:
@@ -148,155 +143,6 @@ proc parseArgs*(argv: seq[string]): (bool, ParsedArgs) =
         return (false, parsed)
     i += 1
   (true, parsed)
-
-proc instanceJson*(assessment: InstanceAssessment): JsonNode =
-  ## Serialises one instance assessment.
-  result = newJObject()
-  result["name"] = %assessment.name
-  result["role"] = %($assessment.role)
-  if assessment.readinessKnown:
-    result["ready"] = %assessment.ready
-  else:
-    result["ready"] = newJNull()
-  result["fenced"] = %assessment.fenced
-  result["diverged"] = %assessment.diverged
-  result["node"] = %assessment.node
-  result["pod_uid"] = %assessment.podUid
-  result["ownership"] = %($assessment.ownedByCluster)
-
-proc clusterJson*(assessment: ClusterAssessment): JsonNode =
-  ## Serialises one cluster assessment.
-  result = newJObject()
-  result["namespace"] = %assessment.namespace
-  result["name"] = %assessment.name
-  result["cluster_uid"] = %assessment.clusterUid
-  result["generation"] = %assessment.generation
-  result["resource_version"] = %assessment.resourceVersion
-  result["operator_version"] = %assessment.operatorVersion
-  result["source"] = %($assessment.source)
-  result["context"] = %assessment.contextName
-  result["observed_at"] = %assessment.observedAt
-  result["lifecycle"] = %($assessment.lifecycle)
-  result["verdict"] = %assessment.verdict.verdictName
-  result["topology_status"] = %assessment.topologyStatus.healthName
-  result["replication_status"] = %assessment.replicationStatus.healthName
-  result["archive_status"] = %assessment.archiveStatus.healthName
-  result["evidence_complete"] = %assessment.evidenceComplete
-  result["topology_evidence_complete"] = %assessment.topologyEvidenceComplete
-  result["replication_evidence_complete"] = %assessment.replicationEvidenceComplete
-  result["archive_evidence_complete"] = %assessment.archiveEvidenceComplete
-  result["observation_complete"] = %assessment.observationComplete
-  result["desired_instances"] = %assessment.desiredInstances
-  result["observed_instances"] = %assessment.observedInstances
-  result["ready_instances"] = %assessment.readyInstances
-  result["current_primary"] = %assessment.currentPrimary
-  result["target_primary"] = %assessment.targetPrimary
-  var instances = newJArray()
-  for inst in assessment.instances:
-    instances.add(inst.instanceJson)
-  result["instances"] = instances
-  var findings = newJArray()
-  for finding in assessment.findings:
-    findings.add(%finding)
-  result["findings"] = findings
-  var warnings = newJArray()
-  for warning in assessment.warnings:
-    warnings.add(%warning)
-  result["warnings"] = warnings
-
-proc diagnosticJson*(assessment: DiagnosticAssessment): JsonNode =
-  ## Serialises one diagnostic assessment.
-  result = newJObject()
-  result["cluster_uid"] = %assessment.clusterUid
-  result["telemetry_complete"] = %assessment.telemetryComplete
-  result["replication_status"] = %assessment.replicationStatus.healthName
-  result["archive_status"] = %assessment.archiveStatus.healthName
-  result["wal_storage_status"] = %assessment.walStorageStatus.healthName
-  result["recoverability_status"] = %assessment.recoverabilityStatus.healthName
-  var findings = newJArray()
-  for finding in assessment.findings:
-    var node = newJObject()
-    node["finding"] = %($finding.finding)
-    node["severity"] = %($finding.severity)
-    node["instance"] = %finding.instance
-    node["subject"] = %finding.subject
-    node["detail"] = %finding.detail
-    node["value"] = %finding.value
-    findings.add(node)
-  result["findings"] = findings
-
-proc renderJson*(assessments: seq[ClusterAssessment],
-                 warnings: seq[string],
-                 errors: seq[string]): string =
-  ## Renders the machine readable observation document.
-  var root = newJObject()
-  root["schema_version"] = %SchemaVersion
-  root["tool_version"] = %Version
-  var clusters = newJArray()
-  for assessment in assessments:
-    clusters.add(assessment.clusterJson)
-  root["clusters"] = clusters
-  var warnArray = newJArray()
-  for warning in warnings:
-    warnArray.add(%warning)
-  root["warnings"] = warnArray
-  var errArray = newJArray()
-  for err in errors:
-    errArray.add(%err)
-  root["errors"] = errArray
-  $root
-
-proc renderHuman*(assessments: seq[ClusterAssessment],
-                  warnings: seq[string],
-                  errors: seq[string]): string =
-  ## Renders the human readable observation report.
-  var lines: seq[string] = @[]
-  lines.add("Elephant Ass Wiper v" & Version)
-  lines.add("")
-  for assessment in assessments:
-    lines.add("Cluster:      " & assessment.namespace & "/" & assessment.name)
-    lines.add("Desired:      " & $assessment.desiredInstances & " instances")
-    lines.add("Observed:     " & $assessment.observedInstances & " instances")
-    lines.add("Ready:        " & $assessment.readyInstances & " instances")
-    if assessment.currentPrimary.len > 0:
-      lines.add("Primary:      " & assessment.currentPrimary)
-    else:
-      lines.add("Primary:      UNKNOWN")
-    lines.add("Lifecycle:    " & $assessment.lifecycle)
-    lines.add("")
-    for inst in assessment.instances:
-      lines.add(inst.name)
-      lines.add("")
-      let readiness =
-        if not inst.readinessKnown: "UNKNOWN"
-        elif inst.ready: "READY"
-        else: "NOT READY"
-      lines.add($inst.role & " · " & readiness)
-      lines.add("")
-    lines.add("Topology health:    " & assessment.topologyStatus.healthName.toUpperAscii)
-    lines.add("Replication health: " & assessment.replicationStatus.healthName.toUpperAscii)
-    lines.add("Archive health:     " & assessment.archiveStatus.healthName.toUpperAscii)
-    lines.add("Topology evidence:  " &
-      (if assessment.topologyEvidenceComplete: "COMPLETE" else: "PARTIAL"))
-    lines.add("Replication evidence: " &
-      (if assessment.replicationEvidenceComplete: "COMPLETE" else: "PARTIAL"))
-    lines.add("Archive evidence:   " &
-      (if assessment.archiveEvidenceComplete: "COMPLETE" else: "PARTIAL"))
-    lines.add("Observation:        " &
-      (if assessment.observationComplete: "COMPLETE" else: "PARTIAL"))
-    lines.add("Verdict:            " & assessment.verdict.verdictName.toUpperAscii)
-    lines.add("")
-  if warnings.len > 0:
-    lines.add("Findings:")
-    for warning in warnings:
-      lines.add("  - " & warning)
-    lines.add("")
-  if errors.len > 0:
-    lines.add("Errors:")
-    for err in errors:
-      lines.add("  - " & err)
-    lines.add("")
-  lines.join("\n")
 
 proc runList*(parsed: ParsedArgs): int =
   ## Implements ``eaw list``.
@@ -372,6 +218,7 @@ proc runInspect*(parsed: ParsedArgs): int =
   # The PostgreSQL telemetry. It is OPTIONAL: without it, the assessment
   # reports the PostgreSQL dimensions as unknown, exactly as M0 did.
   var diagnostics: seq[DiagnosticAssessment] = @[]
+  var telemetryProblems: seq[string] = @[]
   if parsed.telemetryPath.len > 0:
     for cluster in collection.clusters:
       if parsed.clusterName.len > 0 and
@@ -387,11 +234,71 @@ proc runInspect*(parsed: ParsedArgs): int =
       for problem in telemetry.collectionErrors:
         stderr.writeLine("eaw: " & problem)
 
+  # The HTTP acquisition of the metrics. It is the OPERATIONAL path: the
+  # endpoints are explicitly configured, and the acquired exposition feeds
+  # the SAME production collector and the SAME production assessment as
+  # the offline fixture path (M1-F03, W2).
+  if parsed.metricsConfigPath.len > 0:
+    let (configs, configProblems) = metricsEndpointConfig(parsed.metricsConfigPath)
+    for problem in configProblems:
+      stderr.writeLine("eaw: " & problem)
+      telemetryProblems.add problem
+    if configProblems.len > 0:
+      # A malformed configuration is not an empty acquisition (W3).
+      return int(ecInvalidArguments)
+    for cluster in collection.clusters:
+      if parsed.clusterName.len > 0 and
+         cluster.identity.name != parsed.clusterName:
+        continue
+      # Every endpoint is bound to an OBSERVED instance of the topology.
+      # An endpoint that cannot be bound is not acquired: an unbound
+      # endpoint cannot establish which instance its exposition describes
+      # (W3).
+      var bindings: seq[EndpointBinding] = @[]
+      for config in configs:
+        var bound = false
+        for observed in cluster.instances:
+          if observed.identity.podRef.name.len == 0:
+            continue
+          # The endpoint URL carries the instance name in its host part,
+          # and the configuration binds it explicitly.
+          let instanceName = if config.url.contains("://"):
+            let afterScheme = config.url.split("://", maxsplit = 1)[1]
+            let host = afterScheme.split("/", maxsplit = 1)[0]
+            let hostWithoutPort = host.split(":", maxsplit = 1)[0]
+            hostWithoutPort
+          else: ""
+          if instanceName == observed.identity.instanceName:
+            bindings.add(EndpointBinding(config: config,
+              instanceName: observed.identity.instanceName,
+              podUid: observed.identity.podRef.uid))
+            bound = true
+            break
+        if not bound:
+          let problem = "the metrics endpoint " & sanitizedUrl(config.url) &
+            " does not belong to an observed instance"
+          stderr.writeLine("eaw: " & problem)
+          telemetryProblems.add problem
+      if bindings.len == 0:
+        let problem = "no metrics endpoint belongs to an observed instance"
+        stderr.writeLine("eaw: " & problem)
+        telemetryProblems.add problem
+        continue
+      let (telemetry, problems) = acquireTelemetryOverHttp(bindings,
+        cluster.identity.clusterUid, collection.observedAt,
+        "collection-" & cluster.identity.clusterUid)
+      for problem in problems:
+        stderr.writeLine("eaw: " & problem)
+        telemetryProblems.add problem
+      diagnostics.add(assessTelemetry(cluster, telemetry))
+
   if parsed.output == ofJson:
+    # The machine readable output is ONE document. The predecessor wrote
+    # the observation document and then a SEPARATE document per diagnostic
+    # assessment, so the output could not be parsed as one JSON document
+    # (M1-F13).
     stdout.writeLine(renderJson(outcome.assessments, outcome.warnings,
-      outcome.errors))
-    for diagnostic in diagnostics:
-      stdout.writeLine(diagnosticJson(diagnostic))
+      outcome.errors, diagnostics))
   else:
     stdout.writeLine(renderHuman(outcome.assessments, outcome.warnings,
       outcome.errors))
@@ -401,7 +308,20 @@ proc runInspect*(parsed: ParsedArgs): int =
     stderr.writeLine("eaw: " & warning)
   for err in outcome.errors:
     stderr.writeLine("eaw: " & err)
-  int(outcome.state.exitCode)
+  for problem in telemetryProblems:
+    stderr.writeLine("eaw: " & problem)
+
+  # A diagnostic acquisition failure PARTICIPATES in the exit code. The
+  # command must not report success while its evidence is partial
+  # (M1-F13).
+  var exitCode = int(outcome.state.exitCode)
+  if exitCode == int(ecSuccess):
+    for diagnostic in diagnostics:
+      if not diagnostic.telemetryComplete:
+        exitCode = int(ecObservationIncomplete)
+    if telemetryProblems.len > 0:
+      exitCode = int(ecObservationIncomplete)
+  exitCode
 
 proc main*(argv: seq[string]): int =
   ## The CLI entry point.

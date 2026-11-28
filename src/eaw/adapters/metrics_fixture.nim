@@ -12,12 +12,11 @@
 ## A missing or malformed fixture file is reported as unavailable or
 ## invalid evidence. It is never an observed zero.
 
-import std/[os, strutils, json]
+import std/[os, json]
 
 import ./metrics_parser
 import ./metrics_collector
 import ../domain/telemetry
-import ../domain/observation
 
 type
   FixtureError* = object
@@ -103,6 +102,31 @@ proc applySenderDimensions*(samples: seq[MetricSample];
     discard applySenderDimensions(samples, inst.instanceName,
       collection.instances[index], provenance)
 
+proc parseArchiveBackend*(name: string): (ArchiveBackend, string) =
+  ## Maps the archive backend name of a manifest onto the typed backend.
+  ##
+  ## The manifest names the backend that the CLUSTER CONFIGURATION declares.
+  ## The mapping is EXPLICIT: an unrecognised name is UNKNOWN, never a
+  ## default, because an unknown backend carries no authority (M1-F08).
+  ##
+  ## The result is (backend, detail). The detail explains a backend that
+  ## could not be established.
+  case name
+  of "ARCHIVE_DISABLED":
+    (abDisabled, "the cluster configures no archive backend")
+  of "NATIVE_BARMAN":
+    (abNativeBarman, "the in-core Barman Cloud backend is configured")
+  of "BARMAN_CLOUD_PLUGIN":
+    (abBarmanCloudPlugin, "the Barman Cloud CNPG-I plugin is configured")
+  of "OTHER_PLUGIN":
+    (abOtherPlugin, "another archive plugin is configured")
+  of "CONFLICTING_CONFIGURATION":
+    (abConflicting, "more than one archive backend is configured")
+  of "":
+    (abUnknown, "the fixture does not configure an archive backend")
+  else:
+    (abUnknown, "the archive backend '" & name & "' is not recognised")
+
 proc loadTelemetryFixture*(directory: string; clusterUid: string;
                             observedAt: string; collectionId: string):
                            (bool, TelemetryCollection, string) =
@@ -112,6 +136,10 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
   ## whose file is missing is reported as unavailable, and the OTHER
   ## instances are still collected: the outcome of every instance is
   ## independent (W2).
+  ##
+  ## The manifest ALSO declares the archive backend of the cluster. That
+  ## declaration is the authority on which backend produces which metric,
+  ## and it is read from the manifest rather than assumed (M1-F08).
   var collection: TelemetryCollection
   collection.clusterUid = clusterUid
   collection.collectionId = collectionId
@@ -141,6 +169,15 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
     return (false, collection,
       "the telemetry fixture manifest does not hold an instances array")
 
+  # The archive backend of the cluster. The manifest declares it, and the
+  # declaration is read BEFORE the instances so that the assessment knows
+  # which backend produced which metric (M1-F08).
+  let backendName = if manifest.hasKey("archiveBackend"):
+    manifest["archiveBackend"].getStr else: ""
+  let (backend, backendDetail) = parseArchiveBackend(backendName)
+  collection.archiveBackend = backend
+  collection.archiveBackendDetail = backendDetail
+
   for item in manifest["instances"].items:
     if item.kind != JObject:
       return (false, collection,
@@ -165,4 +202,8 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
   # The sender dimensions are attributed after every instance was loaded,
   # because a standby may be listed before the primary.
   applySenderDimensions(primarySamples, collection)
+  # The slot consumers are resolved after every instance was loaded, for
+  # the same reason: the consumer of a managed slot is another instance
+  # of the collection (M1-F06).
+  resolveSlotConsumers(collection)
   (true, collection, "")
