@@ -1,0 +1,82 @@
+## Deterministic observation factories for the Elephant Ass Wiper tests.
+##
+## The factories build domain observations directly, without Kubernetes,
+## PostgreSQL, S3 or network access.
+
+import std/tables
+
+import ../../src/eaw/domain/identity
+import ../../src/eaw/domain/observation
+import ../../src/eaw/domain/lifecycle
+
+proc makeInstance*(name: string; role: string = "replica";
+                   ready: bool = true; uid: string = "";
+                   ownerUid: string = "uid-cluster-elephant";
+                   ownedState: EvidenceState = esObserved;
+                   initContainers: seq[string] = @[];
+                   bootstrapJob: bool = false;
+                   nodeName: string = "node-1";
+                   roleState: EvidenceState = esObserved;
+                   readyState: EvidenceState = esObserved): InstanceObservation =
+  ## Builds one instance observation.
+  var inst: InstanceObservation
+  inst.identity.instanceName = name
+  inst.identity.podRef = ResourceRef(kind: rkPod, namespace: "database",
+    name: name,
+    uid: (if uid.len > 0: uid else: "uid-pod-" & name),
+    resourceVersion: "2000", generation: 1)
+  inst.identity.ownerClusterUid = ownerUid
+  inst.identity.ownerKind = "Cluster"
+  inst.identity.ownerName = "elephant"
+  inst.phase = if ready: ppRunning else: ppPending
+  inst.ready = ObservedBool(state: readyState, value: ready)
+  inst.instanceRoleLabel = Observed(state: roleState, value: role)
+  inst.legacyRoleLabel = Observed(state: esMissing,
+    detail: "deprecated role label was not reported")
+  inst.nodeName = Observed(state: esObserved, value: nodeName)
+  inst.ownedByCluster = Evidence(state: ownedState)
+  inst.fenced = ObservedBool(state: esObserved, value: false)
+  inst.initContainers = initContainers
+  inst.bootstrapJobActive = ObservedBool(state: esObserved, value: bootstrapJob)
+  inst
+
+proc makeCluster*(instances: seq[InstanceObservation];
+                  phase: string = PhasesHealthy;
+                  phaseState: EvidenceState = esObserved;
+                  currentPrimary: string = "elephant-1";
+                  currentPrimaryState: EvidenceState = esObserved;
+                  targetPrimary: string = "";
+                  targetPrimaryState: EvidenceState = esObserved;
+                  desired: int = 3;
+                  desiredState: EvidenceState = esObserved;
+                  hibernated: bool = false;
+                  fencedInstances: seq[string] = @[];
+                  divergedInstances: seq[string] = @[]): ClusterObservation =
+  ## Builds one cluster observation.
+  var cluster: ClusterObservation
+  cluster.identity = ClusterIdentity(
+    clusterRef: ResourceRef(kind: rkCnpgCluster, namespace: "database",
+      name: "elephant", uid: "uid-cluster-elephant",
+      resourceVersion: "1000", generation: 1),
+    namespace: "database", name: "elephant",
+    clusterUid: "uid-cluster-elephant", generation: 1,
+    resourceVersion: "1000", operatorVersion: "1.30.2",
+    cnpgApiVersion: "postgresql.cnpg.io/v1")
+  cluster.desiredInstances = ObservedInt(state: desiredState, value: desired)
+  cluster.statusInstances = ObservedInt(state: esObserved,
+    value: instances.len)
+  cluster.readyInstances = ObservedInt(state: esObserved,
+    value: cluster.readyInstanceCount())
+  cluster.phase = Observed(state: phaseState, value: phase)
+  cluster.phaseReason = Observed(state: esObserved, value: "")
+  cluster.currentPrimary = Observed(state: currentPrimaryState,
+    value: currentPrimary)
+  cluster.targetPrimary = Observed(state: targetPrimaryState,
+    value: targetPrimary)
+  cluster.instances = instances
+  cluster.hibernated = ObservedBool(state: esObserved, value: hibernated)
+  cluster.fencedInstances = fencedInstances
+  cluster.divergedInstances = divergedInstances
+  cluster.leasePresent = ObservedBool(state: esObserved, value: true)
+  cluster.leaseHolder = Observed(state: esObserved, value: "elephant-1")
+  cluster

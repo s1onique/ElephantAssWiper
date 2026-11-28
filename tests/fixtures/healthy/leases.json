@@ -1,0 +1,24 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "coordination.k8s.io/v1",
+      "kind": "Lease",
+      "metadata": {
+        "name": "elephant",
+        "namespace": "database",
+        "uid": "uid-lease-elephant",
+        "resourceVersion": "5000",
+        "generation": 1,
+        "creationTimestamp": "2026-01-01T00:00:00Z",
+        "labels": {
+          "cnpg.io/cluster": "elephant"
+        }
+      },
+      "spec": {
+        "holderIdentity": "elephant-1"
+      }
+    }
+  ]
+}

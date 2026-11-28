@@ -1,0 +1,27 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "name": "elephant-2-join",
+        "namespace": "database",
+        "uid": "uid-job-elephant-2-join",
+        "resourceVersion": "4000",
+        "generation": 1,
+        "creationTimestamp": "2026-01-01T00:00:00Z",
+        "labels": {
+          "cnpg.io/cluster": "elephant",
+          "cnpg.io/instanceName": "elephant-2",
+          "cnpg.io/jobRole": "join"
+        }
+      },
+      "spec": {},
+      "status": {
+        "active": 1
+      }
+    }
+  ]
+}
