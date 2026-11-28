@@ -73,3 +73,14 @@ jobs:
             exit 1
           fi
           git status --short
+
+      - name: Verify the patch hygiene of the committed range
+        run: |
+          # The range check must cover the committed history, not only the
+          # working tree. A clean working tree would otherwise pass a
+          # committed range that still carries a whitespace defect.
+          git diff --check "${{ github.event.pull_request.base.sha || 'HEAD~1' }}..HEAD"
+          if [ -n "$(git diff --check HEAD~1..HEAD)" ]; then
+            echo "the committed range carries a whitespace defect"
+            exit 1
+          fi
