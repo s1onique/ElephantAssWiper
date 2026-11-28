@@ -42,7 +42,7 @@ const
   ReceiptSchemaVersion* = "eaw.receipt/v2"
     ## The schema version of the receipt document.
   GateBinaries* = ["gates", "receipt", "eaw", "proc_helper", "watchdog",
-                    "runner_probe"]
+                    "runner_probe", "ci_gate"]
     ## The gate executables, which are part of the executable provenance.
     ## The independent supervisor is included: it supervises the process
     ## qualification from outside the runner under test (R06). The scenario
@@ -158,6 +158,7 @@ proc buildAll(root: string; problems: var seq[string]): seq[string] =
       of "proc_helper": "tests/support/proc_helper.nim"
       of "watchdog": "tests/support/watchdog.nim"
       of "runner_probe": "tests/support/runner_probe.nim"
+      of "ci_gate": "tools/ci_gate.nim"
       else: ""
     let (ok, detail) = buildExecutable(root, root / "bin" / binary, entry,
       ".nimcache/qualification/" & binary)

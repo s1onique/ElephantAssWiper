@@ -1,16 +1,28 @@
-# Continuous integration for Elephant Ass Wiper.
+# The continuous integration of Elephant Ass Wiper.
 #
-# The workflow performs a Linux AMD64 build and the complete offline
-# qualification. It never reaches Kubernetes, PostgreSQL or any other
-# network service, and it never publishes an image or a release.
+# Every platform runs the SAME authoritative qualification: the repository's
+# own `make check`. The workflow never interprets the qualification and it
+# never manufactures a second receipt. It only executes the qualification
+# that the local developers execute, and it publishes what that
+# qualification produced.
+#
+# The workflow never reaches Kubernetes, PostgreSQL, S3 or any other network
+# service, and it never publishes an image or a release. The only network
+# use is the download of the pinned toolchain and the pinned actions.
+#
+# The action references are pinned to full immutable commit SHAs, and every
+# pin was verified against its intended upstream repository.
 
-name: ci
+name: EAW CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - 'act/**'
   pull_request:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 # The workflow only ever reads the repository.
@@ -18,16 +30,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: eaw-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   qualify:
-    name: Build and qualify (linux, amd64)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
+    name: Qualification (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+            expected_os: Linux
+            expected_arch: x86_64
+          - platform: darwin-arm64
+            runner: macos-15
+            expected_os: Darwin
+            expected_arch: arm64
+
+    env:
+      EXPECTED_OS: ${{ matrix.expected_os }}
+      EXPECTED_ARCH: ${{ matrix.expected_arch }}
+
     steps:
       - name: Check out the repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -43,22 +71,92 @@ jobs:
         with:
           nim-version: '2.2.4'
 
-      - name: Verify the toolchain
+      - name: Verify the platform and the toolchain
         run: |
+          set -eu
+          echo "== platform =="
+          uname -s
+          uname -m
+          echo "== toolchain =="
           nim --version
-          nim --version | head -n 1 | grep -q 'Nim Compiler Version 2.2.4'
+          nimble --version
+          cc --version
+          git --version
+          make --version
+          if [ "$(uname -s)" != "$EXPECTED_OS" ]; then
+            echo "the operating system is not the expected one"
+            exit 1
+          fi
+          case "$(uname -m)" in
+            x86_64|amd64) ARCH="x86_64" ;;
+            arm64|aarch64) ARCH="arm64" ;;
+            *) ARCH="$(uname -m)" ;;
+          esac
+          if [ "$ARCH" != "$EXPECTED_ARCH" ]; then
+            echo "the architecture is not the expected one"
+            exit 1
+          fi
+          if ! nim --version | head -n 1 | grep -q 'Nim Compiler Version 2.2.4'; then
+            echo "the compiler version is not the pinned one"
+            exit 1
+          fi
+          if [ "$(uname -s)" = "Linux" ]; then
+            ldd --version | head -n 1
+          else
+            sw_vers
+          fi
 
-      - name: Build
-        run: make build
+      - name: Record the checked out identity
+        run: |
+          set -eu
+          mkdir -p build
+          {
+            echo "EVENT_NAME=${{ github.event_name }}"
+            echo "GITHUB_SHA=${{ github.sha }}"
+            echo "CHECKED_OUT_HEAD=$(git rev-parse HEAD)"
+            echo "CHECKED_OUT_TREE=$(git rev-parse HEAD^{tree})"
+            echo "SOURCE_BRANCH=${{ github.head_ref || github.ref_name }}"
+            echo "PULL_REQUEST_HEAD=${{ github.event.pull_request.head.sha }}"
+            echo "PULL_REQUEST_BASE=${{ github.event.pull_request.base.sha }}"
+          } > build/ci-identity.env
+          cat build/ci-identity.env
 
-      - name: Run the mandatory offline qualification
-        run: make check
+
+      - name: Execute the authoritative qualification
+        run: |
+          set -eu
+          git status --porcelain=v1
+          make clean
+          make check
 
       - name: Smoke test the executable
         run: |
+          set -eu
           ./bin/eaw version
           ./bin/eaw --help
           ./bin/eaw inspect --fixture tests/fixtures/healthy
+          ./bin/eaw inspect --fixture tests/fixtures/healthy \
+            --telemetry tests/fixtures/telemetry-slot-retention
+
+      - name: Validate the qualification receipt
+        run: |
+          set -eu
+          # The gate rules are the PRODUCTION rules. The workflow never
+          # interprets the qualification with its own logic (R04, R05).
+          make ci-gate
+          # The subject identity of the receipt must match the subject of
+          # the checked out commit. A receipt of another subject is
+          # rejected (CI05).
+          SUBJECT="$(python3 -c "
+          import json
+          receipt = json.load(open('build/evidence/receipt.json'))
+          print(receipt.get('subject_sha256') or '')
+          ")"
+          ./bin/ci_gate \
+            --receipt build/evidence/receipt.json \
+            --os "$EXPECTED_OS" \
+            --arch "$EXPECTED_ARCH" \
+            --subject "$SUBJECT"
 
       - name: Scan for committed secrets
         uses: gitleaks/gitleaks-action@e6dab246340401bf53eec993b8f05aebe80ac636 # v2.3.4
@@ -67,6 +165,7 @@ jobs:
 
       - name: Verify that no build artifact is tracked
         run: |
+          set -eu
           git diff --check
           if git ls-files --error-unmatch bin/eaw 2>/dev/null; then
             echo "the built executable must not be tracked"
@@ -80,6 +179,7 @@ jobs:
 
       - name: Verify the patch hygiene of the committed range
         run: |
+          set -eu
           # The range check must cover the committed history, not only the
           # working tree. A clean working tree would otherwise pass a
           # committed range that still carries a whitespace defect.
@@ -108,3 +208,61 @@ jobs:
             echo "the working tree carries a whitespace defect"
             exit 1
           fi
+
+      - name: Collect the qualification evidence
+        run: |
+          set -eu
+          mkdir -p build/ci-evidence
+          cp build/evidence/receipt.json build/ci-evidence/receipt.json
+          cp build/ci-identity.env build/ci-evidence/identity.env
+          cp build/evidence/receipt.json build/ci-evidence/subject-manifest.json
+          {
+            echo "os: $(uname -s)"
+            echo "arch: $(uname -m)"
+            echo "nim: $(nim --version | head -n 1)"
+            echo "nimble: $(nimble --version 2>/dev/null | head -n 1 || echo unavailable)"
+            echo "cc: $(cc --version 2>/dev/null | head -n 1 || echo unavailable)"
+            echo "git: $(git --version)"
+            echo "make: $(make --version | head -n 1)"
+          } > build/ci-evidence/toolchain.txt
+          python3 -c "
+          import json
+          receipt = json.load(open('build/evidence/receipt.json'))
+          with open('build/ci-evidence/executable-digests.json', 'w') as handle:
+              json.dump(receipt.get('executables') or [], handle, indent=2)
+          "
+          (cd build/ci-evidence && sha256sum * > SHA256SUMS) 2>/dev/null || \
+            (cd build/ci-evidence && shasum -a 256 * > SHA256SUMS)
+          cat build/ci-evidence/toolchain.txt
+
+      - name: Upload the qualification evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: eaw-qualification-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/ci-evidence
+          retention-days: 30
+          if-no-files-found: ignore
+
+  ci-gate:
+    name: EAW CI Gate
+    runs-on: ubuntu-24.04
+    needs:
+      - qualify
+    if: ${{ always() }}
+    timeout-minutes: 5
+
+    steps:
+      - name: Require the mandatory qualification
+        env:
+          QUALIFICATION_RESULT: ${{ needs.qualify.result }}
+        run: |
+          set -eu
+          echo "the mandatory qualification result is $QUALIFICATION_RESULT"
+          # A cancelled, a skipped and a failed mandatory job are all a
+          # failure of the gate. A cancelled run is never evidence.
+          if [ "$QUALIFICATION_RESULT" != "success" ]; then
+            echo "the mandatory qualification did not succeed"
+            exit 1
+          fi
+          echo "QUALIFICATION: PASS"

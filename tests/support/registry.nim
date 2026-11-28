@@ -9,19 +9,12 @@
 ## filesystem access, so it can be read by the gate, by the receipt generator
 ## and by the tests themselves.
 
-type
-  MandatoryWitness* = object
-    ## One mandatory qualification obligation.
-    id*: string
-    suite*: string
-    description*: string
-    caseId*: string
-      ## The stable identity of the test case that executes the obligation.
+import ./witness
+import ./registry_m1
+
+export MandatoryWitness, WitnessSchemaVersion
 
 const
-  WitnessSchemaVersion* = "eaw.witness/v1"
-    ## The schema version of the structured execution record.
-
   OriginalWitnesses* = [
     MandatoryWitness(id: "T01", suite: "unit",
       description: "a healthy three instance topology is healthy",
@@ -367,111 +360,6 @@ const
       caseId: "wrong-suite-placement")
   ]
 
-  M1Witnesses* = [
-    MandatoryWitness(id: "M101", suite: "process",
-      description: "a valid executable that exits 127 is not a launch failure",
-      caseId: "launch-error-channel"),
-    MandatoryWitness(id: "M102", suite: "process",
-      description: "a nonexistent executable is a launch failure",
-      caseId: "launch-error-channel"),
-    MandatoryWitness(id: "M103", suite: "process",
-      description: "an invalid executable format is a launch failure",
-      caseId: "launch-error-channel"),
-    MandatoryWitness(id: "M104", suite: "process",
-      description: "a missing working directory is a launch failure",
-      caseId: "launch-error-channel"),
-    MandatoryWitness(id: "M105", suite: "process",
-      description: "the supervised scenario reports the real runner result",
-      caseId: "supervised-runner-result"),
-    MandatoryWitness(id: "M106", suite: "process",
-      description: "a supervisor timeout is not a successful result",
-      caseId: "supervised-runner-result"),
-    MandatoryWitness(id: "M107", suite: "process",
-      description: "the observed stream closure is a real end of file",
-      caseId: "supervised-runner-result"),
-    MandatoryWitness(id: "M108", suite: "qualification",
-      description: "a Git manifest failure cannot downgrade the authority",
-      caseId: "subject-authority"),
-    MandatoryWitness(id: "M109", suite: "qualification",
-      description: "a missing tracked input cannot downgrade the authority",
-      caseId: "subject-authority"),
-    MandatoryWitness(id: "M110", suite: "qualification",
-      description: "a tree without Git is the explicit non-Git mode",
-      caseId: "subject-authority"),
-    MandatoryWitness(id: "M111", suite: "unit",
-      description: "an expired Lease does not establish a primary identity",
-      caseId: "lease-freshness"),
-    MandatoryWitness(id: "M112", suite: "unit",
-      description: "a wrongly named Lease does not establish a primary identity",
-      caseId: "lease-freshness"),
-    MandatoryWitness(id: "M113", suite: "unit",
-      description: "a malformed Lease does not establish a primary identity",
-      caseId: "lease-freshness"),
-    MandatoryWitness(id: "M114", suite: "unit",
-      description: "a contradictory Lease cannot yield a healthy topology",
-      caseId: "topology-authority"),
-    MandatoryWitness(id: "M121", suite: "telemetry",
-      description: "a healthy topology with complete telemetry is healthy",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M122", suite: "telemetry",
-      description: "a ready replica with a substantial replay lag is reported",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M123", suite: "telemetry",
-      description: "an inactive physical slot retaining WAL is reported",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M124", suite: "telemetry",
-      description: "a logical slot is not attributed to a CNPG replica",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M125", suite: "telemetry",
-      description: "archive failures without replica lag are reported",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M126", suite: "telemetry",
-      description: "replica lag with successful archiving is reported",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M127", suite: "telemetry",
-      description: "simultaneous archive and replication problems coexist",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M128", suite: "telemetry",
-      description: "an idle primary does not imply a failed archiving",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M129", suite: "telemetry",
-      description: "a missing metric is not an observed zero",
-      caseId: "telemetry-parser"),
-    MandatoryWitness(id: "M130", suite: "telemetry",
-      description: "a non-finite metric value is not authoritative",
-      caseId: "telemetry-parser"),
-    MandatoryWitness(id: "M131", suite: "telemetry",
-      description: "an exporter timeout and an output overflow are reported",
-      caseId: "telemetry-acquisition"),
-    MandatoryWitness(id: "M132", suite: "telemetry",
-      description: "a conflicting duplicate metric series is rejected",
-      caseId: "telemetry-parser"),
-    MandatoryWitness(id: "M133", suite: "telemetry",
-      description: "a changed pod UID is an identity conflict",
-      caseId: "telemetry-identity"),
-    MandatoryWitness(id: "M134", suite: "telemetry",
-      description: "a changed primary identity is an identity conflict",
-      caseId: "telemetry-identity"),
-    MandatoryWitness(id: "M135", suite: "telemetry",
-      description: "native backup metrics are not plugin authority",
-      caseId: "telemetry-archive"),
-    MandatoryWitness(id: "M136", suite: "telemetry",
-      description: "a backup success does not establish WAL archival",
-      caseId: "telemetry-archive"),
-    MandatoryWitness(id: "M137", suite: "telemetry",
-      description: "a retention distance differs from the physical occupancy",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M138", suite: "telemetry",
-      description: "one sample cannot establish a persistent staleness",
-      caseId: "telemetry-assessment"),
-    MandatoryWitness(id: "M139", suite: "telemetry",
-      description: "the fixture and the HTTP path feed identical logic",
-      caseId: "telemetry-acquisition"),
-    MandatoryWitness(id: "M140", suite: "telemetry",
-      description: "no mutation or remediation path is reachable",
-      caseId: "telemetry-assessment")
-  ]
-
 proc allWitnesses*(): seq[MandatoryWitness] =
   ## Every mandatory qualification obligation.
   ##
@@ -486,6 +374,8 @@ proc allWitnesses*(): seq[MandatoryWitness] =
   for witness in QualificationWitnesses:
     result.add(witness)
   for witness in AddendumWitnesses:
+    result.add(witness)
+  for witness in M1Witnesses:
     result.add(witness)
   for witness in M1Witnesses:
     result.add(witness)

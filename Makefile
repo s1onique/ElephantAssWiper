@@ -85,6 +85,13 @@ lint:
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/gates
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/gates --out:$(BIN_DIR)/gates $(TOOLS_DIR)/gates.nim
 
+# The CI gate. It applies the PRODUCTION gate rules to the qualification
+# receipt, so that the continuous integration never interprets the
+# qualification with its own rules (R04, R05).
+ci-gate:
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/cigate
+	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/cigate --out:$(BIN_DIR)/ci_gate $(TOOLS_DIR)/ci_gate.nim
+
 # The receipt is part of the qualification, not an optional follow-up.
 #
 # The receipt generator OWNS the complete sequence: it freezes the

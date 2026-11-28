@@ -13,6 +13,7 @@
 
 import std/[json, os, strutils]
 
+import ../../../tests/support/witness
 import ../../../tests/support/registry
 
 type
