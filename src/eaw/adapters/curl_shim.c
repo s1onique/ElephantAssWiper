@@ -50,11 +50,20 @@ static size_t eaw_write_callback(char *data, size_t size, size_t nmemb,
   context->length += total;
   context->received += total;
 
+  /* The bound is checked AFTER the chunk was copied, because the chunk
+   * is the unit that libcurl delivered. The copy is bounded by the
+   * chunk size, and the buffer grows to the limit plus one chunk, so a
+   * single chunk can never exhaust the memory of EAW. */
   if (context->length > context->limit) {
     /* The bound is reached DURING the transfer: the transfer is aborted
-     * here, so the body is never buffered in full. */
+     * here, so the body is never buffered in full.
+     *
+     * The callback returns a SHORT COUNT rather than zero. libcurl
+     * reports a short write as ``CURLE_WRITE_ERROR`` (23), while a zero
+     * return aborts the transfer with a DIFFERENT code, and the
+     * acquisition vocabulary must name the bound explicitly (B-R05). */
     context->overflowed = 1;
-    return 0;
+    return context->limit > 0 ? 1 : 0;
   }
   return total;
 }
