@@ -1,0 +1,942 @@
+{
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "C",
+  "method": "The audit records the ACTUAL assertion descriptions of the requalified witnesses, taken from the executed receipt. A witness is requalified only when the DESCRIPTION of its assertion matches the property that the amendment required.",
+  "records": [
+    {
+      "case_id": "supervised-runner-result",
+      "description": "a supervisor timeout is not a successful result",
+      "status": "passed",
+      "suite": "process",
+      "witness_id": "M106"
+    },
+    {
+      "case_id": "supervised-runner-result",
+      "description": "the observed closure is not forced closure",
+      "status": "passed",
+      "suite": "process",
+      "witness_id": "M107"
+    },
+    {
+      "case_id": "telemetry-assessment",
+      "description": "the logical slot fixture loads",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M124"
+    },
+    {
+      "case_id": "telemetry-assessment",
+      "description": "the logical slot is reported as a retention",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M124"
+    },
+    {
+      "case_id": "telemetry-assessment",
+      "description": "the inactive logical slot is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M124"
+    },
+    {
+      "case_id": "telemetry-assessment",
+      "description": "the logical slot retention names no standby",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M124"
+    },
+    {
+      "case_id": "telemetry-assessment",
+      "description": "the logical slot is not a physical slot",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M124"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unreachable exporter is unavailable",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unreachable exporter carries no exposition",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the loopback test server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an oversized exposition is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the endpoint configuration loads",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the endpoint configuration names an endpoint",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the endpoint configuration keeps the TLS verification",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a missing endpoint configuration is a problem",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a missing endpoint configuration yields no endpoint",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the loopback test server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the HTTP acquisition retrieves the exposition",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same recovery role",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same recovery role state",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same slot count",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same retention distance",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same retention state",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same slot activity",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "both paths observe the same slot activity state",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the loopback test server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the HTTP acquisition reports no problem",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the HTTP acquisition produces an instance",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the acquired instance is bound to its endpoint",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the acquired instance is available",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the acquired instance carries the recovery role",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the acquired instance carries the slot",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unreachable endpoint is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unreachable endpoint is not an empty exposition",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the credentials are removed from the URL",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the sanitized URL keeps the endpoint",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unverified HTTPS endpoint is refused",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the bounded HTTP transport is available",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the linked libcurl version is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the resolver capability is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the transport test server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a valid exposition is retrieved",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the retrieved body is the served body",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a refused connection is unavailable",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the slow header server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a server that never answers is a timeout",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the total deadline is enforced",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the slow trickle server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a slow trickle body is a timeout",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the trickle deadline is enforced",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the server attempted a partial transmission",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the client disconnected before the whole body",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the oversized server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an oversized body is rejected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the oversized transfer was aborted",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the oversized body was not delivered",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the chunked server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an oversized chunked body is rejected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the chunked transfer was aborted",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the redirect server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a redirect is not followed",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the redirect carries the redirect status",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the redirect delivered no exposition",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M131"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the OpenSSL executable is available",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the local TLS certificate is generated",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the local TLS server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an untrusted certificate is rejected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the rejected peer delivered no exposition",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "a certificate with a wrong hostname is rejected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unverified HTTPS endpoint is refused",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M139"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the production executable is available",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the CLI test server starts",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the metrics configuration is written",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the CLI completed",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the server received the request",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the CLI output is one JSON document",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the output carries a schema version",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the reported metrics came from the request",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "the exit status agrees with the evidence",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unbound endpoint is reported",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-acquisition",
+      "description": "an unbound endpoint yields an incomplete exit",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M144"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the replaced Pod is detected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the acquisition identity reports the change",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "a replaced pod UID is an identity conflict",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the identity conflict makes the telemetry incomplete",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "a stable topology establishes no change",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "a stable topology reports no identity conflict",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M133"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the primary transition is detected",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "a primary transition is an identity conflict",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the primary transition makes the telemetry incomplete",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "a telemetry of another cluster is an identity conflict",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the other cluster makes the telemetry incomplete",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "telemetry-identity",
+      "description": "the other cluster yields no replication reading",
+      "status": "passed",
+      "suite": "telemetry",
+      "witness_id": "M134"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a failed receipt is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without an assertion is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a failed suite is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a failed mandatory platform is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI04"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the ordinary run does not modify the committed receipt",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI06"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the ordinary run yields a subject of its own",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI06"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the minimal receipt is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a schema is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt of an unknown schema is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a platform identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a subject identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a gate without an expected subject is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a registry identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without execution records is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a mandatory suite is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without executable identities is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt without a subject manifest is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a receipt of a foreign registry is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a duplicated mandatory registry is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the production registry registers no duplicate",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the production registry reports no duplicate",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the distinct obligation count matches the records",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the minimal receipt is written for the control",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the committed receipt is available",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the unmutated receipt passes the gate",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC01: manifest with one unrelated path is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC02: changed manifest content digest is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC03: duplicated manifest path is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC04: failed witness status is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC05: changed witness suite is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC06: removed assertion identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC07: duplicated assertion identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC08: removed suite exit status is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC09: removed test executable identity is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC13: forged summary counters are rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI03"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "a genuine remote producer receipt is accepted in the aggregate mode",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI04"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "the local mode rejects a receipt of a foreign producer",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI04"
+    },
+    {
+      "case_id": "ci-gate",
+      "description": "RC15: swapped producer platform is rejected",
+      "status": "passed",
+      "suite": "qualification",
+      "witness_id": "CI04"
+    }
+  ],
+  "requalified": {
+    "CI03": "the receipt MUTATION controls, applied to a receipt that the gate ACCEPTS",
+    "CI04": "the aggregate RECONCILIATION of a receipt of a remote producer",
+    "CI06": "the committed historical evidence is never modified by an ordinary run",
+    "M106": "the process qualification exercises the bounded supervisor and the receipt records the ACTUAL outcome of the executable run",
+    "M107": "the process qualification exercises the observed stream closure and the receipt records the ACTUAL outcome",
+    "M124": "the logical slot IS reported as a retention and is NEVER attributed to a CNPG standby",
+    "M131": "the total deadline, the streaming body bound, the redirect prohibition and the TLS contract, measured on the SERVER side",
+    "M133": "a REAL before and after observation of the topology, with a REPLACED Pod",
+    "M134": "a REAL before and after observation of the topology, with a MOVED primary",
+    "M139": "the TLS contract: an untrusted certificate and a wrong hostname are REJECTED",
+    "M144": "the PRODUCTION EXECUTABLE is invoked with the documented command"
+  },
+  "summary": {
+    "failed": 0,
+    "records": 131,
+    "witnesses": 11
+  }
+}

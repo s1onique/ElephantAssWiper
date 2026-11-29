@@ -1,0 +1,140 @@
+{
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "C",
+  "controls": [
+    {
+      "control": "RC01",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Replace the manifest with one unrelated path",
+      "satisfied": true,
+      "witness": "RC01: manifest with one unrelated path is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC02",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Change one manifest content digest",
+      "satisfied": true,
+      "witness": "RC02: changed manifest content digest is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC03",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Duplicate a manifest path",
+      "satisfied": true,
+      "witness": "RC03: duplicated manifest path is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC04",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Change a witness status to failed",
+      "satisfied": true,
+      "witness": "RC04: failed witness status is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC05",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Change the witness suite",
+      "satisfied": true,
+      "witness": "RC05: changed witness suite is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC06",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Remove the assertion identity",
+      "satisfied": true,
+      "witness": "RC06: removed assertion identity is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC07",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Duplicate the assertion identity",
+      "satisfied": true,
+      "witness": "RC07: duplicated assertion identity is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC08",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Remove the suite exit status",
+      "satisfied": true,
+      "witness": "RC08: removed suite exit status is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC09",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Remove a test executable identity",
+      "satisfied": true,
+      "witness": "RC09: removed test executable identity is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC10",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Replace the digest with invalid hexadecimal",
+      "satisfied": true,
+      "witness": "RC10: digest of invalid hexadecimal is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC11",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Change the tested HEAD",
+      "satisfied": true,
+      "witness": "RC11: changed tested HEAD is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC12",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Remove the Git subject authority",
+      "satisfied": true,
+      "witness": "RC12: removed Git subject authority is rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC13",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Forge the summary counters",
+      "satisfied": true,
+      "witness": "RC13: forged summary counters are rejected",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC14",
+      "expectation": "MUST BE ACCEPTED",
+      "mutation": "Validate a genuine Darwin receipt from a Linux aggregate context",
+      "satisfied": true,
+      "witness": "a genuine remote producer receipt is accepted in the aggregate mode",
+      "witness_result": "PASS"
+    },
+    {
+      "control": "RC15",
+      "expectation": "MUST BE REJECTED",
+      "mutation": "Swap the mandatory platform receipts",
+      "satisfied": true,
+      "witness": "RC15: swapped producer platform is rejected",
+      "witness_result": "PASS"
+    }
+  ],
+  "executed_exit_status": 0,
+  "method": "The controls operate on a receipt that the PRODUCTION gate ACCEPTS, and they mutate it in one documented way at a time. The predecessor controls used artificially MINIMAL input objects, so they proved nothing about a receipt that LOOKS valid. The witness PASSES when the EXPECTED behaviour was observed: a rejection control PASSES when the gate rejects the mutation, and RC14 PASSES when the gate accepts the receipt of the remote producer.",
+  "relationships": {
+    "canonical mandatory registry == receipt registry identity": "the registry digest of the checkout is compared with the registry identity of the receipt",
+    "canonical source manifest == receipt source manifest": "the published entries are compared with the canonical entries by PATH, MODE and DIGEST, as a SET comparison",
+    "expected producer platform == receipt producer platform": "the aggregate mode compares the receipt platform with the EXPECTED PRODUCER",
+    "expected tested commit == receipt tested commit": "the tested head of the receipt is compared with the expected commit",
+    "validated successful execution coverage == mandatory obligation coverage": "the CANONICAL execution record validator and the canonical placement validator decide the validity of the records, and the distinct witness identities are reconciled with the registry"
+  },
+  "summary": {
+    "not_satisfied": 0,
+    "satisfied": 15,
+    "total": 15
+  }
+}

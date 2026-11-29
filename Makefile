@@ -22,7 +22,7 @@ EVIDENCE_DIR := $(CURDIR)/build/evidence
 # The promotion target is EXPLICIT and NEVER points at a historical ACT.
 # An ordinary run must never overwrite the committed evidence of a
 # predecessor (R11, M1-F15).
-PROMOTED_RECEIPT ?= $(CURDIR)/.factory/evidence/ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01/amendment-b/06-qualification-receipt.json
+PROMOTED_RECEIPT ?= $(CURDIR)/.factory/evidence/ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01/amendment-c/07-qualification-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
         test-telemetry test-qualification helper watchdog probe lint receipt \
