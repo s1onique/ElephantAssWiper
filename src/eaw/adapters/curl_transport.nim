@@ -54,14 +54,25 @@ type
     status*: clong
     received*: culong
     overflowed*: culong
+    rejectedEncoding*: cint
+    peerAddress*: array[64, char]
 
 proc eaw_curl_perform(url: cstring; connectTimeoutMs: clong;
                       totalTimeoutMs: clong; bodyLimit: clong;
-                      acceptEncoding: cstring; bodyOut: ptr ptr char;
+                      acceptEncoding: cstring; caBundle: cstring;
+                      bodyOut: ptr ptr char;
                       bodyLengthOut: ptr culong): CurlShimResult
   {.importc: "eaw_curl_perform", cdecl.}
 
 proc eaw_curl_version(): cstring {.importc: "eaw_curl_version", cdecl.}
+
+proc eaw_curl_has_async_dns(): cint {.importc: "eaw_curl_has_async_dns", cdecl.}
+
+proc eaw_curl_has_synchronous_resolver(): cint
+  {.importc: "eaw_curl_has_synchronous_resolver", cdecl.}
+
+proc eaw_curl_resolver_backend(): cstring
+  {.importc: "eaw_curl_resolver_backend", cdecl.}
 
 proc eaw_curl_free_body(body: ptr char) {.importc: "eaw_curl_free_body", cdecl.}
 
@@ -105,31 +116,63 @@ proc libcurlVersion*(): string =
 proc libcurlResolverCapability*(): string =
   ## The resolver capability of the linked libcurl.
   ##
-  ## The capability is REPORTED, never assumed. The connection deadline of
-  ## libcurl covers the name resolution as well, so the resolution cannot
-  ## outlive the connection budget (B-R05).
-  "the connection deadline covers the name resolution and the connection " &
-    "establishment; the transfer deadline covers the whole acquisition"
+  ## The capability is READ from the linked library and never assumed. The
+  ## predecessor returned a CONSTANT explanatory string, which asserted a
+  ## universal total deadline guarantee that the library does not provide:
+  ## with ``CURLOPT_NOSIGNAL`` and a SYNCHRONOUS resolver, the name
+  ## resolution cannot be interrupted by the deadline (B-R10).
+  ##
+  ## The report therefore states the ACTUAL capability: whether the linked
+  ## resolver runs the resolution asynchronously, and how many name servers
+  ## it uses. An asynchronous resolver is INTERRUPTIBLE by the total
+  ## deadline; a synchronous one is not.
+  let asynchronous = eaw_curl_has_async_dns() != 0
+  let synchronous = eaw_curl_has_synchronous_resolver() != 0
+  var report = "the linked libcurl "
+  report.add libcurlVersion()
+  if asynchronous:
+    report.add " resolves names asynchronously, so the total deadline " &
+      "interrupts a name resolution"
+  elif synchronous:
+    report.add " resolves names synchronously, so a name resolution is " &
+      "not interrupted by the total deadline; an acquisition therefore " &
+      "addresses the exporter by its Pod IP"
+  else:
+    report.add " reports an unknown resolver capability"
+  let backend = eaw_curl_resolver_backend()
+  if not backend.isNil and backend.len > 0:
+    report.add "; the resolver backend is " & $backend
+  result = report
 
 proc curlPerform*(url: string; connectTimeoutMs: int; totalTimeoutMs: int;
-                  bodyLimit: int; acceptEncoding: string):
-                  (CURLcode, string, int, int, bool) =
+                  bodyLimit: int; acceptEncoding: string;
+                  caBundle: string = ""):
+                  (CURLcode, string, int, int, bool, bool, string) =
   ## Performs ONE bounded HTTP GET.
   ##
-  ## The result is (code, body, statusCode, bytesReceived, overflowed).
-  ## The body is bounded DURING the transfer, and the transfer itself
-  ## carries an independent connection deadline and an independent total
-  ## deadline.
+  ## The result is (code, body, statusCode, bytesReceived, overflowed,
+  ## rejectedEncoding, peerAddress). The body is bounded DURING the
+  ## transfer, and the transfer itself carries an independent connection
+  ## deadline and an independent total deadline.
   ##
   ## The body is always released, so a failed transfer cannot leak the
   ## buffer that it allocated (B-R05).
+  ##
+  ## The last result reports that the peer announced a COMPRESSED
+  ## response. The compression is prohibited, so such a response is
+  ## rejected and never decompressed (B-R12).
+  ##
+  ## The peer address is the address that the peer actually answered on.
+  ## It is empty when the transfer failed, because there was no peer
+  ## (B-R04).
   var bodyPointer: ptr char = nil
   var bodyLength: culong = 0
   let urlPointer = url.cstring
   let encodingPointer = acceptEncoding.cstring
+  let caBundlePointer = caBundle.cstring
   let shim = eaw_curl_perform(urlPointer, clong(connectTimeoutMs),
-    clong(totalTimeoutMs), clong(bodyLimit), encodingPointer, addr bodyPointer,
-    addr bodyLength)
+    clong(totalTimeoutMs), clong(bodyLimit), encodingPointer, caBundlePointer,
+    addr bodyPointer, addr bodyLength)
   var body = ""
   if bodyPointer != nil:
     body = newString(int(bodyLength))
@@ -139,5 +182,13 @@ proc curlPerform*(url: string; connectTimeoutMs: int; totalTimeoutMs: int;
     # library. Releasing it with the allocator of the Nim runtime would
     # corrupt the heap of the process (B-R05).
     eaw_curl_free_body(bodyPointer)
+  var peer = ""
+  var peerLength = 0
+  while peerLength < shim.peerAddress.len - 1 and
+        shim.peerAddress[peerLength] != '\0':
+    peerLength += 1
+  if peerLength > 0:
+    peer = newString(peerLength)
+    copyMem(addr peer[0], addr shim.peerAddress[0], peerLength)
   (CURLcode(shim.code), body, int(shim.status), int(shim.received),
-    shim.overflowed != 0)
+    shim.overflowed != 0, shim.rejectedEncoding != 0, peer)

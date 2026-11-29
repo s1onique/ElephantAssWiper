@@ -18,6 +18,48 @@ import std/[tables, sets, algorithm]
 import ./observation
 
 type
+  AcquisitionValidity* = enum
+    ## The validity of the ACQUISITION IDENTITY of one round.
+    ##
+    ## The predecessor represented the validity with a single
+    ## ``topologyChanged`` boolean whose default was FALSE, and a
+    ## default of FALSE cannot distinguish "the topology did not change"
+    ## from "the second observation never happened" (B-R05).
+    ##
+    ## The states are therefore EXPLICIT:
+    ##
+    ##  * ``avEstablished``    both observations were made and they agree.
+    ##  * ``avConflicting``    both observations were made and they
+    ##                          DISAGREE: a Pod was replaced, the primary
+    ##                          moved, or the cluster identity changed.
+    ##  * ``avUnavailable``    the second observation FAILED, or the
+    ##                          cluster disappeared.
+    ##  * ``avUnobserved``     the second observation was NEVER PERFORMED.
+    avEstablished
+      ## Both observations were made and the identities are consistent.
+      ##
+      ## The evidence is established WITHIN THE OBSERVATIONAL LIMITS: the
+      ## acquisition describes a topology that was observed at its start
+      ## and at its end, and it never proves that the topology did not
+      ## change in between.
+    avConflicting
+      ## The observations disagree.
+      ##
+      ## A replaced Pod, a changed primary and a changed cluster identity
+      ## are all CONFLICTING evidence: the collection describes an
+      ## intermediate state that was never observed as a whole.
+    avUnavailable
+      ## The second observation could not be made.
+      ##
+      ## The acquisition cannot be bounded by a before and an after
+      ## observation, so the identity of the round is NOT established.
+    avUnobserved
+      ## The second observation was never performed.
+      ##
+      ## An acquisition that was never bounded by a second observation has
+      ## NO acquisition identity at all. It is not a healthy acquisition
+      ## (B-R05).
+
   TopologySnapshot* = object
     ## The identity of the observed topology at ONE moment.
     clusterUid*: string
@@ -39,8 +81,21 @@ type
       ## The instance names whose Pod was REPLACED during the acquisition.
     primaryChanged*: bool
       ## Whether the current primary CHANGED during the acquisition.
+    clusterChanged*: bool
+      ## Whether the identity of the CLUSTER changed during the
+      ## acquisition.
+      ##
+      ## A cluster whose UID changed is a DIFFERENT cluster, and the
+      ## collection then describes a cluster that was never observed as a
+      ## whole (B-R05).
     topologyChanged*: bool
       ## Whether the topology changed in ANY way during the acquisition.
+    validity*: AcquisitionValidity
+      ## The validity of the acquisition identity.
+      ##
+      ## The validity is the AUTHORITY of the round. Only an
+      ## ``avEstablished`` validity establishes the acquisition, and the
+      ## other three states are explicit (B-R05).
 
 proc snapshotOf*(cluster: ClusterObservation): TopologySnapshot =
   ## The identity of the observed topology at ONE moment.
@@ -68,8 +123,13 @@ proc establishAcquisitionIdentity*(before: ClusterObservation;
   ##
   ## The result reports the Pods that were REPLACED during the
   ## acquisition, and whether the PRIMARY moved during it. A replacement
-  ## is a Pod UID that belongs to the same instance name in one observation
-  ## and to a DIFFERENT Pod UID in the other.
+  ## is a Pod UID that belongs to the same instance name in one
+  ## observation and to a DIFFERENT Pod UID in the other.
+  ##
+  ## The CLUSTER identity is compared as well. The predecessor recorded
+  ## the cluster UIDs but never compared them, so a cluster that was
+  ## REPLACED during the acquisition produced an identity that reported
+  ## no change (B-R05).
   result.before = snapshotOf(before)
   result.after = snapshotOf(after)
   var beforeUids = initTable[string, string]()
@@ -88,10 +148,52 @@ proc establishAcquisitionIdentity*(before: ClusterObservation;
       # instance name carries a DIFFERENT Pod UID.
       result.replacedPods.add name
   result.primaryChanged = result.before.primary != result.after.primary
+  # The CLUSTER identity. A cluster whose UID changed is a DIFFERENT
+  # cluster (B-R05).
+  result.clusterChanged = result.before.clusterUid != result.after.clusterUid
   result.topologyChanged = result.replacedPods.len > 0 or
-    result.primaryChanged or
+    result.primaryChanged or result.clusterChanged or
     result.before.podUids != result.after.podUids or
     result.before.instanceNames != result.after.instanceNames
+  # The validity. Both observations were made, so the round is either
+  # ESTABLISHED or CONFLICTING (B-R05).
+  result.validity = if result.topologyChanged: avConflicting else: avEstablished
+
+proc unobservedAcquisitionIdentity*(): AcquisitionIdentity =
+  ## The identity of an acquisition that was NEVER BOUNDED by a second
+  ## observation.
+  ##
+  ## The validity is ``avUnobserved``. The default identity is never
+  ## reported as an established one: an acquisition that was not bounded
+  ## by a before and an after observation has NO acquisition identity
+  ## (B-R05).
+  result.validity = avUnobserved
+
+proc unavailableAcquisitionIdentity*(before: ClusterObservation):
+                                    AcquisitionIdentity =
+  ## The identity of an acquisition whose SECOND observation FAILED.
+  ##
+  ## The validity is ``avUnavailable``. The before observation is
+  ## retained, so that the caller can report what was observed, and the
+  ## round is never reported as established (B-R05).
+  result.before = snapshotOf(before)
+  result.validity = avUnavailable
+
+proc establishesAcquisition*(identity: AcquisitionIdentity): bool =
+  ## Whether the acquisition identity ESTABLISHES the round.
+  ##
+  ## Only an ``avEstablished`` validity does. A conflicting round
+  ## describes an intermediate state, an unavailable round was not
+  ## bounded, and an unobserved round was never bounded at all (B-R05).
+  identity.validity == avEstablished
+
+proc `$`*(validity: AcquisitionValidity): string =
+  ## The stable name of a validity state.
+  case validity
+  of avEstablished: "ESTABLISHED"
+  of avConflicting: "CONFLICTING"
+  of avUnavailable: "UNAVAILABLE"
+  of avUnobserved: "UNOBSERVED"
 
 proc wasReplaced*(identity: AcquisitionIdentity; instanceName: string): bool =
   ## Whether one instance was REPLACED during the acquisition.

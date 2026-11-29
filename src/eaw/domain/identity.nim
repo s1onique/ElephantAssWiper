@@ -53,6 +53,13 @@ type
     podRef*: ResourceRef
     instanceName*: InstanceName
     nodeName*: string
+    podAddress*: string
+      ## The Pod IP address that the OBSERVED Pod reports.
+      ##
+      ## The address is the ONLY evidence that can tie an HTTP peer to a
+      ## specific Pod: the peer address of the acquisition is compared
+      ## with it. It is empty when the Pod address was not observed, and
+      ## an empty address never establishes a peer (B-R04).
     ownerClusterUid*: string
       ## UID of the owning CNPG Cluster, derived from owner references.
     ownerKind*: string

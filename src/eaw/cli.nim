@@ -23,6 +23,7 @@ import ./engine/inspect
 import ./adapters/fixtures
 import ./adapters/metrics_fixture
 import ./adapters/metrics_http
+import ./adapters/metrics_endpoint_config
 import ./adapters/endpoint_binding
 import ./adapters/telemetry_finalize
 
@@ -161,6 +162,18 @@ proc parseArgs*(argv: seq[string]): (bool, ParsedArgs) =
     i += 1
   (true, parsed)
 
+proc observedPodAddresses(cluster: ClusterObservation): seq[(string, string)] =
+  ## The OBSERVED Pod addresses of a cluster, as (instanceName, address).
+  ##
+  ## The addresses are the evidence that ties an HTTP PEER to a specific
+  ## Pod. An instance whose address was not observed contributes no
+  ## entry, and its endpoint can therefore never reach the peer verified
+  ## authority (B-R04).
+  for observed in cluster.instances:
+    if observed.identity.podAddress.len == 0:
+      continue
+    result.add((observed.identity.instanceName, observed.identity.podAddress))
+
 proc runList*(parsed: ParsedArgs): int =
   ## Implements ``eaw list``.
   var request: InspectRequest
@@ -285,25 +298,60 @@ proc runInspect*(parsed: ParsedArgs): int =
       var (telemetry, problems) = acquireTelemetryOverHttp(bindings,
         cluster.identity.clusterUid, collection.observedAt,
         "collection-" & cluster.identity.clusterUid,
-        observedClusterConfiguration(cluster))
+        observedClusterConfiguration(cluster),
+        observedPodAddresses(cluster))
       for problem in problems:
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem
       # The topology is observed AGAIN, so that the acquisition is bounded
       # by a BEFORE and an AFTER observation. A Pod that was replaced, or
       # a primary that moved, during the acquisition is detected (B-R06).
-      let (afterOk, afterCollection, afterErr, afterCode) =
-        collectLive(request)
-      if not afterOk:
-        stderr.writeLine("eaw: the topology could not be observed again: " &
-          afterErr)
-        telemetryProblems.add afterErr
+      #
+      # The SECOND observation uses the SAME provider as the first one. The
+      # predecessor always invoked the LIVE collector here, so a fixture
+      # backed invocation reached Kubernetes while it was supposed to stay
+      # offline (B-R06).
+      var afterFound = false
+      if parsed.fixturePath.len > 0:
+        # The FIXTURE provider. The second observation reads the SAME
+        # fixture, and it never reaches Kubernetes (B-R06).
+        let (ok, afterCollection, err) = loadFixture(parsed.fixturePath)
+        if not ok:
+          stderr.writeLine("eaw: the topology could not be observed again: " &
+            err)
+          telemetryProblems.add err
+          telemetry.acquisitionIdentity =
+            unavailableAcquisitionIdentity(cluster)
+        else:
+          for observed in afterCollection.clusters:
+            if observed.identity.name != cluster.identity.name:
+              continue
+            afterFound = true
+            telemetry.acquisitionIdentity = establishAcquisitionIdentity(
+              cluster, observed)
       else:
-        for observed in afterCollection.clusters:
-          if observed.identity.name != cluster.identity.name:
-            continue
-          telemetry.acquisitionIdentity = establishAcquisitionIdentity(
-            cluster, observed)
+        # The LIVE provider. The second observation reaches Kubernetes
+        # exactly like the first one did.
+        let (afterOk, afterCollection, afterErr, afterCode) =
+          collectLive(request)
+        if not afterOk:
+          stderr.writeLine("eaw: the topology could not be observed again: " &
+            afterErr)
+          telemetryProblems.add afterErr
+          telemetry.acquisitionIdentity =
+            unavailableAcquisitionIdentity(cluster)
+        else:
+          for observed in afterCollection.clusters:
+            if observed.identity.name != cluster.identity.name:
+              continue
+            afterFound = true
+            telemetry.acquisitionIdentity = establishAcquisitionIdentity(
+              cluster, observed)
+      if not afterFound and
+         telemetry.acquisitionIdentity.validity == avUnobserved:
+        # The cluster DISAPPEARED between the two observations. The
+        # acquisition is UNAVAILABLE, never established (B-R05).
+        telemetry.acquisitionIdentity = unavailableAcquisitionIdentity(cluster)
       diagnostics.add(assessTelemetry(cluster, telemetry))
 
   if parsed.output == ofJson:

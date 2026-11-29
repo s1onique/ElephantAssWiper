@@ -20,6 +20,7 @@ import ../../src/eaw/qualification/ci_gate
 import ../../src/eaw/qualification/subject
 import ../../src/eaw/qualification/platform
 import ../../src/eaw/qualification/validation
+import ../../src/eaw/qualification/receipt_input
 import ../support/harness
 import ../support/registry
 import ./receipt_mutations
@@ -31,139 +32,25 @@ proc gateInputFor(receipt: JsonNode; mode: CiValidationMode;
   ## Builds the gate input from a receipt, exactly as the CI executable
   ## builds it.
   ##
-  ## The construction lives HERE so that the controls exercise the
-  ## PRODUCTION gate rules with the same facts that the tool supplies.
-  var input: CiGateInput
-  input.mode = mode
-  # The EXPECTED PRODUCER is FIXED by the caller, and it is NOT derived
-  # from the receipt. The aggregate mode compares the receipt with the
-  # EXPECTED PRODUCER, and the local mode compares it with the ACTUAL
-  # host. A receipt of a SWAPPED platform therefore disagrees with the
-  # expectation and is rejected (B-R02).
-  input.platform = CiPlatform(expectedOs: expectedOs, expectedArch: expectedArch,
-    actualOs: observedOperatingSystem(), actualArch: observedArchitecture())
-  input.receiptStatus = if receipt.hasKey("status"): receipt["status"].getStr
-                         else: ""
-  input.mandatoryRequired = if receipt.hasKey("mandatory_witnesses_required"):
-    receipt["mandatory_witnesses_required"].getInt else: 0
-  input.mandatoryExecuted = if receipt.hasKey("mandatory_witnesses_executed"):
-    receipt["mandatory_witnesses_executed"].getInt else: 0
-  if receipt.hasKey("mandatory_witnesses_missing") and
-     receipt["mandatory_witnesses_missing"].kind == JArray:
-    for item in receipt["mandatory_witnesses_missing"].items:
-      input.mandatoryMissing.add item.getStr
-  input.assertionCount = if receipt.hasKey("assertions_executed"):
-    receipt["assertions_executed"].getInt else: 0
-  input.receiptSubject = if receipt.hasKey("subject_sha256"):
-    receipt["subject_sha256"].getStr else: ""
-  input.expectedSubject = expectedSubject
-  input.receiptSchema = if receipt.hasKey("schema_version"):
-    receipt["schema_version"].getStr else: ""
-  input.registryIdentity = if receipt.hasKey("registry_sha256"):
-    receipt["registry_sha256"].getStr else: ""
-  input.expectedRegistry = expectedRegistry
-  input.receiptPlatform = ""
-  if receipt.hasKey("platform") and receipt["platform"].kind == JObject:
-    let platform = receipt["platform"]
-    let os = if platform.hasKey("os"): platform["os"].getStr else: ""
-    let arch = if platform.hasKey("architecture"):
-      platform["architecture"].getStr else: ""
-    if os.len > 0 and arch.len > 0:
-      input.receiptPlatform = os & "/" & arch
-  input.receiptTestedHead = if receipt.hasKey("tested_head"):
-    receipt["tested_head"].getStr else: ""
-  input.receiptSubjectAuthority = if receipt.hasKey("subject_authority"):
-    receipt["subject_authority"].getStr else: ""
-  input.expectedTestedHead = expectedTestedHead
-  # The EXECUTION RECORDS are validated by the CANONICAL validator.
-  var records: seq[JsonNode] = @[]
-  var recordIdentities: seq[string] = @[]
-  if receipt.hasKey("execution_records") and
-     receipt["execution_records"].kind == JArray:
-    for record in receipt["execution_records"].items:
-      records.add record
-      if record.kind != JObject or not record.hasKey("witness_id"):
-        continue
-      let id = record["witness_id"].getStr
-      if id notin recordIdentities:
-        recordIdentities.add id
-  let validation = validateRecords(records)
-  if not validation.ok:
-    for problem in validation.problems:
-      input.mandatoryMissing.add("the execution records: " & problem)
-  let placement = evaluateWitnessPlacement(records)
-  if not placement.ok:
-    for problem in placement.problems:
-      input.mandatoryMissing.add("the execution records: " & problem)
-  for id in uniqueWitnessIds():
-    if id notin recordIdentities:
-      input.mandatoryMissing.add id
-  # The SUITES. A missing exit status is NOT a passing suite.
-  var reportedSuites: seq[string] = @[]
-  var recordsBySuite = initTable[string, int]()
-  if receipt.hasKey("suites") and receipt["suites"].kind == JArray:
-    for suite in receipt["suites"].items:
-      let name = if suite.hasKey("suite"): suite["suite"].getStr else: "unknown"
-      reportedSuites.add name
-      if not suite.hasKey("exit_code"):
-        input.suiteFailures.add(name & " (no exit status)")
-      elif suite["exit_code"].getInt != 0:
-        input.suiteFailures.add name
-      let count = if suite.hasKey("records"): suite["records"].getInt else: 0
-      recordsBySuite[name] = count
-  for name in ["unit", "integration", "contract", "process", "telemetry",
-               "qualification"]:
-    if name notin reportedSuites:
-      input.missingSuites.add name
-    elif recordsBySuite[name] == 0:
-      input.missingRecords.add name
-  # The EXECUTABLES. A digest of 64 NON HEXADECIMAL characters is not a
-  # digest.
-  var executableNames: seq[string] = @[]
-  if receipt.hasKey("executables") and receipt["executables"].kind == JArray:
-    for executable in receipt["executables"].items:
-      if executable.kind != JObject:
-        continue
-      if not executable.hasKey("binary") or not executable.hasKey("sha256"):
-        input.missingExecutables.add "an executable without an identity"
-        continue
-      let digest = executable["sha256"].getStr
-      var hexadecimal = digest.len == 64
-      if hexadecimal:
-        for ch in digest:
-          if not (ch in {'0' .. '9'} or ch in {'a' .. 'f'}):
-            hexadecimal = false
-            break
-      if not hexadecimal:
-        input.missingExecutables.add executable["binary"].getStr
-        continue
-      executableNames.add executable["binary"].getStr
-  for binary in ["eaw", "gates", "receipt", "ci_gate", "test_unit",
-                 "test_integration", "test_contract", "test_process",
-                 "test_telemetry", "test_qualification"]:
-    if binary notin executableNames:
-      input.absentExecutables.add binary
-  # The PUBLISHED manifest and the CANONICAL manifest. The comparison
-  # lives in the PRODUCTION gate, so that the tool and the controls apply
-  # the same rule (B-R16).
-  if receipt.hasKey("subject_manifest") and
-     receipt["subject_manifest"].kind == JArray:
-    input.subjectManifestEntries = receipt["subject_manifest"].len
-    for entry in receipt["subject_manifest"].items:
-      if entry.kind != JObject or not entry.hasKey("path"):
-        input.publishedManifest.add(PublishedManifestEntry(path: "",
-          mode: "", digest: ""))
-        continue
-      input.publishedManifest.add(PublishedManifestEntry(
-        path: entry["path"].getStr,
-        mode: (if entry.hasKey("mode"): entry["mode"].getStr else: ""),
-        digest: (if entry.hasKey("digest"): entry["digest"].getStr else: "")))
+  ## The construction is the PRODUCTION translation. The predecessor
+  ## implemented a SECOND copy of it here, so the controls qualified their
+  ## own translation and never the translation that the continuous
+  ## integration applies (B-R03).
+  var expectation: ReceiptInputExpectation
+  expectation.mode = mode
+  expectation.expectedSubject = expectedSubject
+  expectation.expectedRegistry = expectedRegistry
+  expectation.expectedTestedHead = expectedTestedHead
+  expectation.expectedOs = expectedOs
+  expectation.expectedArch = expectedArch
+  expectation.actualOs = observedOperatingSystem()
+  expectation.actualArch = observedArchitecture()
   let manifest = subjectManifest(repoRoot())
   if manifest.authority == saGit:
     for entry in manifest.entries:
-      input.canonicalManifest.add(PublishedManifestEntry(path: entry.path,
+      expectation.canonicalManifest.add(PublishedManifestEntry(path: entry.path,
         mode: entry.mode, digest: entry.digest))
-  input
+  gateInputFromReceipt(receipt, expectation)
 
 type
   ReceiptMutation = enum

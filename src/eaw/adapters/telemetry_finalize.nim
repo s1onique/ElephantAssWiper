@@ -62,7 +62,9 @@ proc senderProvenance*(collection: TelemetryCollection;
   result.collectionId = collection.collectionId
 
 proc applySenderDimensions*(samples: seq[MetricSample];
-                            collection: var TelemetryCollection) =
+                            collection: var TelemetryCollection;
+                            reportingInstanceName: string;
+                            reportingPodUid: string) =
   ## Attributes the sender dimensions of the PRIMARY to their standbys.
   ##
   ## The ``pg_stat_replication`` query is executed on the primary only,
@@ -70,13 +72,26 @@ proc applySenderDimensions*(samples: seq[MetricSample];
   ## the row describes. The sender dimensions therefore belong to that
   ## standby, and never to the primary that reported them (W4).
   ##
+  ## The PROVENANCE names the REPORTING instance, independently of the
+  ## standby that the row describes. The predecessor derived the
+  ## provenance from the RECIPIENT of the attributed metrics, so the
+  ## primary side evidence was attributed to the standby (B-R08).
+  ##
   ## A standby whose sender dimensions were not reported keeps its
   ## MISSING state. An absent sender series is never an observed zero
   ## (W3).
+  if samples.len == 0 or reportingInstanceName.len == 0:
+    return
+  var provenance: TelemetryProvenance
+  provenance.clusterUid = collection.clusterUid
+  provenance.podUid = reportingPodUid
+  provenance.instanceName = reportingInstanceName
+  provenance.source = "primary"
+  provenance.observedAt = collection.observedAt
+  provenance.collectionId = collection.collectionId
   for index in 0 ..< collection.instances.len:
-    let inst = collection.instances[index]
-    let provenance = senderProvenance(collection, inst)
-    discard applySenderDimensions(samples, inst.instanceName,
+    let standby = collection.instances[index].instanceName
+    discard applySenderDimensions(samples, standby,
       collection.instances[index], provenance)
 
 proc resolveSlotConsumers*(collection: var TelemetryCollection;
@@ -133,7 +148,9 @@ proc resolveSlotConsumers*(collection: var TelemetryCollection;
 
 proc finalizeCollection*(collection: var TelemetryCollection;
                          primarySamples: seq[MetricSample];
-                         configuration: ClusterConfiguration) =
+                         configuration: ClusterConfiguration;
+                         reportingInstanceName: string = "";
+                         reportingPodUid: string = "") =
   ## Finalizes ONE telemetry collection.
   ##
   ## The function is the ONE finalization of the tree. The fixture path and
@@ -143,7 +160,13 @@ proc finalizeCollection*(collection: var TelemetryCollection;
   ## The archive backend is derived from the OBSERVED configuration. A
   ## configuration that was not observed leaves the backend UNKNOWN, and
   ## an unknown backend carries no authority (B-R11).
-  applySenderDimensions(primarySamples, collection)
+  ##
+  ## The REPORTING INSTANCE is the instance that reported the sender
+  ## dimensions, independently of the standby that the reported rows
+  ## describe. The predecessor derived the provenance from the RECIPIENT
+  ## of the attributed metrics (B-R08).
+  applySenderDimensions(primarySamples, collection, reportingInstanceName,
+    reportingPodUid)
   let prefix = if configuration.managedSlotPrefix.len > 0:
                  configuration.managedSlotPrefix else: ManagedSlotPrefix
   resolveSlotConsumers(collection, prefix)

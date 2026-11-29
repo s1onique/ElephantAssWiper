@@ -348,6 +348,13 @@ proc instanceObservationFrom*(node: JsonNode,
   else:
     inst.nodeName = Observed(state: esMissing, detail: "node name was not reported")
 
+  # The Pod ADDRESS. The address is the evidence that ties an HTTP peer
+  # to this Pod, and an unobserved address never establishes a peer
+  # (B-R04).
+  let podAddress = strField(node, "status", "podIP")
+  if podAddress.len > 0:
+    inst.identity.podAddress = podAddress
+
   let (ownerUid, ownerKind, ownerName) = ownerInfo(node)
   inst.identity.ownerClusterUid = ownerUid
   inst.identity.ownerKind = ownerKind

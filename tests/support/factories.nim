@@ -7,6 +7,9 @@ import ../../src/eaw/domain/identity
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/compatibility
+import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/acquisition_identity
+import ../../src/eaw/domain/endpoint_authority
 
 proc makeInstance*(name: string; role: string = "replica";
                    ready: bool = true; uid: string = "";
@@ -19,7 +22,8 @@ proc makeInstance*(name: string; role: string = "replica";
                    readyState: EvidenceState = esObserved;
                    bootstrapContainer: string = "";
                    bootstrapPending: bool = false;
-                   deleting: bool = false): InstanceObservation =
+                   deleting: bool = false;
+                   podAddress: string = ""): InstanceObservation =
   ## Builds one instance observation.
   var inst: InstanceObservation
   inst.identity.instanceName = name
@@ -27,6 +31,7 @@ proc makeInstance*(name: string; role: string = "replica";
     name: name,
     uid: (if uid.len > 0: uid else: "uid-pod-" & name),
     resourceVersion: "2000", generation: 1)
+  inst.identity.podAddress = podAddress
   inst.identity.ownerClusterUid = ownerUid
   inst.identity.ownerKind = "Cluster"
   inst.identity.ownerName = "elephant"
@@ -110,3 +115,34 @@ proc makeCluster*(instances: seq[InstanceObservation];
     cluster.capabilities.add(capabilityForVersion(operatorVersion,
       CapabilityDivergence))
   cluster
+
+proc establishTelemetry*(collection: var TelemetryCollection;
+                         cluster: ClusterObservation) =
+  ## Makes a telemetry collection ESTABLISHED.
+  ##
+  ## A collection that was never bounded by a second topology observation
+  ## carries NO acquisition identity, and a collection whose endpoint was
+  ## never established carries NO endpoint authority. Both of them are
+  ## explicitly incomplete (B-R04, B-R05).
+  ##
+  ## The helper establishes BOTH of them, so that a witness that exercises
+  ## a DIFFERENT property does not fail for an unrelated reason. The
+  ## witnesses that exercise the identity and the authority establish them
+  ## explicitly and never call this helper.
+  collection.acquisitionIdentity = establishAcquisitionIdentity(cluster,
+    cluster)
+  for index in 0 ..< collection.instances.len:
+    collection.instances[index].endpointAuthority = eaEndpointVerified
+
+proc provisionalTelemetry*(collection: var TelemetryCollection;
+                           cluster: ClusterObservation) =
+  ## Makes a telemetry collection PROVISIONAL.
+  ##
+  ## The acquisition is bounded and consistent, but the endpoint
+  ## association was never established. The evidence is therefore
+  ## incomplete, and it never establishes an authoritative replica
+  ## identity (B-R04).
+  collection.acquisitionIdentity = establishAcquisitionIdentity(cluster,
+    cluster)
+  for index in 0 ..< collection.instances.len:
+    collection.instances[index].endpointAuthority = eaProvisional

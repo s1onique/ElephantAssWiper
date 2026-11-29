@@ -18,6 +18,7 @@ import ../../src/eaw/domain/telemetry
 import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/telemetry_assessment
 import ../../src/eaw/domain/acquisition_identity
+import ../../src/eaw/domain/endpoint_authority
 import ../support/harness
 import ../support/registry
 import ../support/factories
@@ -89,6 +90,12 @@ proc runIdentityWitnesses*(harness: Harness) =
   stableTelemetry.instances.add(inst)
   stableTelemetry.acquisitionIdentity = establishAcquisitionIdentity(before,
     before)
+  # The ENDPOINT AUTHORITY of the stable collection. The witness exercises
+  # the acquisition identity, so the endpoint association is established
+  # explicitly and the witness does not fail for an unrelated reason
+  # (B-R04).
+  for index in 0 ..< stableTelemetry.instances.len:
+    stableTelemetry.instances[index].endpointAuthority = eaEndpointVerified
   harness.check("M133", "a stable topology establishes no change",
     not stableTelemetry.acquisitionIdentity.topologyChanged,
     "a stable topology was reported as changed")
@@ -178,6 +185,7 @@ proc runIdentityWitnesses*(harness: Harness) =
   plugin.archiveBackend = abBarmanCloudPlugin
   plugin.archiveBackendDetail = "the Barman Cloud CNPG-I plugin"
   plugin.instances = @[nativeInstance]
+  establishTelemetry(plugin, cluster)
   let pluginAssessment = assessTelemetry(cluster, plugin)
   harness.check("M135", "the native metrics establish no plugin recoverability",
     pluginAssessment.recoverabilityStatus != hsHealthy,
@@ -233,6 +241,11 @@ proc runIdentityWitnesses*(harness: Harness) =
   backupOnly.archiveBackend = abNativeBarman
   backupOnly.archiveBackendDetail = "the in-core Barman Cloud backend"
   backupOnly.instances = @[backupInstance]
+  # The collection is ESTABLISHED: the acquisition was bounded by two
+  # consistent observations, and the endpoint association was established.
+  # The witness exercises the ARCHIVE dimension, so the identity must not
+  # fail for an unrelated reason (B-R04, B-R05).
+  establishTelemetry(backupOnly, cluster)
   let backupAssessment = assessTelemetry(cluster, backupOnly)
   harness.check("M136", "a backup alone does not establish a healthy archive",
     backupAssessment.archiveStatus != hsHealthy,

@@ -20,6 +20,7 @@ import ./metrics_contract
 import ./telemetry_finalize
 import ../domain/telemetry
 import ../domain/archive_backend
+import ../domain/endpoint_authority
 
 type
   FixtureError* = object
@@ -78,8 +79,14 @@ proc loadInstanceFixture*(path: string; instanceName: string;
     return (unavailableInstance(instanceName, podUid, clusterUid, observedAt,
       collectionId, "the metrics fixture is not a valid exposition"), @[],
       "the metrics fixture " & path & " is not a valid exposition")
-  let inst = collectInstance(parsed.samples, instanceName, podUid, clusterUid,
+  var inst = collectInstance(parsed.samples, instanceName, podUid, clusterUid,
     observedAt, collectionId, source)
+  # The ENDPOINT AUTHORITY of an OFFLINE fixture. The fixture is read from
+  # the local filesystem, so there is no HTTP peer that could be mistaken
+  # for another Pod: the association is established by the fixture itself.
+  # The HTTP path derives the authority from the observed peer instead
+  # (B-R04).
+  inst.endpointAuthority = eaEndpointVerified
   (inst, parsed.samples, "")
 
 proc loadTelemetryFixture*(directory: string; clusterUid: string;
@@ -103,6 +110,11 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
   collection.archiveBackendDetail =
     "the fixture does not configure an archive backend"
   var primarySamples: seq[MetricSample] = @[]
+  # The REPORTING instance. Its identity is recorded separately from the
+  # standbys that the reported rows describe, so that the primary side
+  # evidence keeps the identity of the primary that reported it (B-R08).
+  var reportingInstanceName = ""
+  var reportingPodUid = ""
 
   if not dirExists(directory):
     return (false, collection,
@@ -162,10 +174,13 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
     if samples.len > 0 and inst.inRecovery.isKnown and
        not inst.inRecovery.value:
       primarySamples = samples
+      reportingInstanceName = inst.instanceName
+      reportingPodUid = inst.podUid
     if detail.len > 0:
       collection.collectionErrors.add(detail)
   # The collection is finalized by the SHARED finalization, exactly like the
   # operational HTTP path. The two paths therefore differ only in their
   # provenance, and the qualification of one qualifies the other (B-R08).
-  finalizeCollection(collection, primarySamples, configuration)
+  finalizeCollection(collection, primarySamples, configuration,
+    reportingInstanceName, reportingPodUid)
   (true, collection, "")

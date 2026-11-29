@@ -64,6 +64,13 @@ const
     ## The tracked top-level files that always participate.
   SubjectWorkflowDir* = ".github/workflows"
     ## The tracked CI definition, which participates.
+  SubjectToolchainDir* = "ci"
+    ## The tracked toolchain digests, which participate.
+    ##
+    ## The digests of the pinned compiler are a QUALIFICATION INPUT: the
+    ## compiler that produces the qualification is the compiler that the
+    ## digests describe, and a change of the digests changes what the
+    ## qualification actually ran (B-R01).
 
   SubjectExclusions* = [
     ".factory/evidence",

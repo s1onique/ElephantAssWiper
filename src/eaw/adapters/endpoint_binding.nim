@@ -6,22 +6,32 @@
 ## did it accept the ordinary endpoint forms (B-R06).
 ##
 ## The binding is therefore STRUCTURED. The configuration DECLARES which
-## instance an endpoint belongs to, and the binding ESTABLISHES the Pod
+## instance an endpoint belongs to, and the binding establishes the Pod
 ## identity of that instance against the observed topology. The two are
 ## separate facts:
 ##
 ##  * a DECLARED endpoint that matches exactly one observed instance
-##    produces a VERIFIED binding;
+##    produces a TOPOLOGY VERIFIED binding;
 ##  * a DECLARED endpoint that matches no observed instance, or that
 ##    matches more than one, produces an UNVERIFIED binding, and an
 ##    unverified binding never establishes an authoritative replica
 ##    identity: it produces PROVISIONAL evidence only (B-R06).
+##
+## The predecessor reported a single ``verified`` boolean, and it was
+## satisfied by the CONSISTENCY of the configuration with the topology.
+## That does NOT establish that the HTTP peer is the Pod that the
+## configuration names: a configuration that maps ``elephant-3`` to the
+## URL of ``elephant-1`` satisfies every consistency check while
+## attributing the exposition of the primary to the replica. The binding
+## therefore reports an AUTHORITY LADDER, and the endpoint association is
+## verified only when the HTTP PEER was observed to be the Pod (B-R04).
 ##
 ## The module never performs a name-to-name guess. The declared instance
 ## name is matched EXACTLY against the observed instance names.
 
 import ./metrics_http
 import ../domain/observation
+import ../domain/endpoint_authority
 
 proc endpointDeclarations*(configs: seq[HttpConfig]): seq[EndpointDeclaration] =
   ## Reads the DECLARED identity of every configured endpoint.
@@ -37,11 +47,15 @@ proc bindEndpoints*(declarations: seq[EndpointDeclaration];
                     (seq[EndpointBinding], seq[string]) =
   ## Binds every declared endpoint to an observed instance.
   ##
-  ## The result is (bindings, problems). A binding is only VERIFIED when
-  ## the declaration names exactly one observed instance AND the observed
-  ## instance is POSITIVELY owned by the observed cluster AND, when the
-  ## declaration names a Pod UID, the observed Pod UID agrees (B-R06,
-  ## B-R07).
+  ## The result is (bindings, problems). A binding is only TOPOLOGY
+  ## VERIFIED when the declaration names exactly one observed instance AND
+  ## the observed instance is POSITIVELY owned by the observed cluster
+  ## AND, when the declaration names a Pod UID, the observed Pod UID
+  ## agrees (B-R06, B-R07).
+  ##
+  ## The TOPOLOGY VERIFIED authority does NOT establish the endpoint
+  ## association. The HTTP peer is still unverified, and the binding says
+  ## so explicitly (B-R04).
   ##
   ## An endpoint that cannot be verified is still acquired: its evidence is
   ## PROVISIONAL. The problem is reported, so that the caller never
@@ -92,5 +106,8 @@ proc bindEndpoints*(declarations: seq[EndpointDeclaration];
     bindings.add(EndpointBinding(config: declaration.config,
       instanceName: observed.identity.instanceName,
       podUid: observed.identity.podRef.uid,
-      verified: true))
+      # The authority is TOPOLOGY VERIFIED: the declaration is consistent
+      # with the topology. The endpoint association is NOT yet verified,
+      # because the HTTP peer was not observed (B-R04).
+      authority: eaTopologyVerified))
   (bindings, problems)

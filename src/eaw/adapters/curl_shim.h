@@ -27,6 +27,8 @@ typedef struct {
   long status;
   size_t received;
   size_t overflowed;
+  int rejected_encoding;
+  char peer_address[64];
 } eaw_curl_result;
 
 eaw_curl_result eaw_curl_perform(const char *url,
@@ -34,11 +36,29 @@ eaw_curl_result eaw_curl_perform(const char *url,
                                   long total_timeout_ms,
                                   long body_limit,
                                   const char *accept_encoding,
+                                  const char *ca_bundle,
                                   char **body_out,
                                   size_t *body_length_out);
 
 /* The version of the linked libcurl. */
 const char *eaw_curl_version(void);
+
+/* The RESOLVER CAPABILITY of the linked libcurl.
+ *
+ * The capability is READ from the linked library, never assumed. The
+ * report carries the asynchronous DNS support, so that the acquisition
+ * contract can state the ACTUAL capability instead of a hardcoded claim
+ * (B-R10).
+ */
+int eaw_curl_has_async_dns(void);
+
+/* Whether the linked library uses the SYNCHRONOUS resolver. */
+int eaw_curl_has_synchronous_resolver(void);
+
+/* The name of the resolver backend of the linked library. The name is
+ * empty when the linked library does not name its resolver.
+ */
+const char *eaw_curl_resolver_backend(void);
 
 /* Releases a body that ``eaw_curl_perform`` returned.
  *

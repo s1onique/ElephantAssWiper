@@ -25,8 +25,8 @@ EVIDENCE_DIR := $(CURDIR)/build/evidence
 PROMOTED_RECEIPT ?= $(CURDIR)/.factory/evidence/ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01/amendment-c/07-qualification-receipt.json
 
 .PHONY: all build test test-unit test-integration test-contract test-process \
-        test-telemetry test-qualification helper watchdog probe lint receipt \
-        check clean promote-receipt
+        test-telemetry test-qualification helper watchdog probe tls-probe lint receipt \
+        check check-receipt clean promote-receipt
 
 all: build
 
@@ -72,9 +72,16 @@ test-process: helper watchdog probe
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/process
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/process --out:$(BIN_DIR)/test_process $(TESTS_DIR)/process/main.nim
 
+# The TLS probe. It is a SEPARATE executable, because the local TLS
+# server is a subprocess that the probe owns: when the probe exits, the
+# server is terminated with it (R07).
+tls-probe:
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/tlsprobe
+	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/tlsprobe --out:$(BIN_DIR)/tls_probe $(TESTS_DIR)/support/tls_probe.nim
+
 # The M1 functional qualification. It exercises the Prometheus exposition
 # parser, the metrics acquisition and the diagnostic assessment.
-test-telemetry:
+test-telemetry: tls-probe
 	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/telemetry
 	$(NIM) c -r --hints:off --nimcache:$(NIMCACHE_DIR)/telemetry --out:$(BIN_DIR)/test_telemetry $(TESTS_DIR)/telemetry/main.nim
 
@@ -124,6 +131,25 @@ check: lint
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory receipt
 	@echo "QUALIFICATION: PASS"
+
+# The receipt mutation controls against the GENUINE receipt.
+#
+# The controls exercise the RC01 to RC16 mutations against the receipt
+# that `make check` actually produced, and they invoke the PRODUCTION CI
+# executable to do it. The predecessor manufactured the execution records
+# programmatically, so the controls exercised a SYNTHETIC receipt and
+# established nothing about the real one (B-R03).
+#
+# The target therefore runs AFTER the qualification:
+#
+#   make clean
+#   make check
+#   make check-receipt
+check-receipt: ci-gate
+	@mkdir -p $(BIN_DIR) $(NIMCACHE_DIR)/receiptcontrols
+	$(NIM) c --hints:off --nimcache:$(NIMCACHE_DIR)/receiptcontrols \
+	  --out:$(BIN_DIR)/receipt_controls $(TOOLS_DIR)/receipt_controls.nim
+	$(BIN_DIR)/receipt_controls
 
 clean:
 	rm -rf $(BIN_DIR)

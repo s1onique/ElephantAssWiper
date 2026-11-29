@@ -14,12 +14,17 @@
 ## replica and an archive failure, and it never introduces a destructive
 ## recommendation (W6).
 
+import std/sets
+
 import ./observation
 import ./telemetry
 import ./telemetry_archive
 import ./telemetry_vocabulary
 import ./telemetry_dimensions
 import ./assessment
+import ./endpoint_authority
+import ./acquisition_identity
+import ./acquisition_findings
 
 export DiagnosticFinding, FindingSeverity, DiagnosticPolicy, DiagnosticDetail, DiagnosticAssessment
 
@@ -97,27 +102,15 @@ proc assessTelemetry*(cluster: ClusterObservation;
     result.recoverabilityStatus = hsUnknown
     return result
 
-  # The identity of the acquisition. When the topology CHANGED during the
-  # acquisition, the collection describes an INTERMEDIATE state that was
-  # never observed as a whole, and the evidence is therefore incomplete
-  # (B-R06, W2).
-  if telemetry.acquisitionIdentity.topologyChanged:
-    for name in telemetry.acquisitionIdentity.replacedPods:
-      result.findings.add(DiagnosticDetail(
-        finding: dfTelemetryIdentityConflict,
-        severity: fsIncomplete,
-        instance: name,
-        detail: "the Pod of the instance was replaced during the acquisition"))
-    if telemetry.acquisitionIdentity.primaryChanged:
-      result.findings.add(DiagnosticDetail(
-        finding: dfTelemetryIdentityConflict,
-        severity: fsIncomplete,
-        detail: "the primary of the cluster changed during the acquisition"))
 
   var slotFindings = 0
   var archiveFindings = 0
   var replicationFindings = 0
   var incomplete = false
+  # The AUTHORITATIVE Pod UIDs. The coverage of the telemetry is reconciled
+  # by the SET of the observed Pod UIDs, so that a repeated description of
+  # the same Pod can never inflate the coverage (B-R07).
+  var authoritativePodUids = initHashSet[string]()
   # The AUTHORITATIVE collection. It holds only the instances that the
   # identity gate accepted, and EVERY downstream assessment consumes it.
   # The predecessor passed the ORIGINAL, unfiltered instances to the
@@ -138,6 +131,29 @@ proc assessTelemetry*(cluster: ClusterObservation;
   # The number of instances that the topology expects. The telemetry must
   # cover them, otherwise the evidence is incomplete (M1-F07).
   var expectedInstances = cluster.instances.len
+
+  # The identity of the acquisition. When the topology CHANGED during the
+  # acquisition, the collection describes an INTERMEDIATE state that was
+  # never observed as a whole, and the evidence is therefore incomplete
+  # (B-R06, W2).
+  #
+  # The VALIDITY of the acquisition is authoritative in its own right. The
+  # predecessor represented it with a single ``topologyChanged`` boolean
+  # whose default was FALSE, and a default of FALSE cannot distinguish
+  # "the topology did not change" from "the second observation never
+  # happened" (B-R05).
+  let acquisition = telemetry.acquisitionIdentity
+  for finding in acquisitionFindings(acquisition):
+    result.findings.add(finding)
+  if acquisition.validity == avUnavailable or
+     acquisition.validity == avUnobserved:
+    # The acquisition was never bounded by a consistent before and after
+    # observation, so the evidence is incomplete (B-R05).
+    incomplete = true
+    replicationComplete = false
+    archiveComplete = false
+    storageComplete = false
+
 
   for inst in telemetry.instances:
     # The telemetry must be BOUND to an owned instance of the observed
@@ -223,9 +239,47 @@ proc assessTelemetry*(cluster: ClusterObservation;
       storageComplete = false
       continue
 
+    # The ENDPOINT AUTHORITY. A PROVISIONAL endpoint produced a DECLARED
+    # association that nothing corroborated: the HTTP peer was never
+    # established to be the observed Pod. The exposition therefore does not
+    # authoritatively describe the instance, and it never establishes an
+    # authoritative replica identity (B-R04).
+    if isProvisional(inst.endpointAuthority):
+      result.findings.add(DiagnosticDetail(
+        finding: dfTelemetryIdentityConflict,
+        severity: fsIncomplete,
+        instance: inst.instanceName,
+        detail: "the metrics endpoint was not established to belong to the " &
+          "Pod of the instance"))
+      incomplete = true
+      replicationComplete = false
+      archiveComplete = false
+      storageComplete = false
+      continue
+
     inc boundInstances
     # The instance is AUTHORITATIVE: it is bound to a uniquely owned
     # instance of the observed topology, and its exporter answered.
+    #
+    # The AUTHORITATIVE instances are reconciled by their POD UID, not by
+    # their count. The predecessor incremented a counter for every
+    # telemetry instance, so REPEATED telemetry for the same Pod inflated
+    # the coverage and could satisfy the completeness of a cluster whose
+    # replicas were never observed (B-R07).
+    if inst.podUid in authoritativePodUids:
+      # The SAME Pod was described twice. The duplicate is REJECTED: it is
+      # an explicit duplicate, never additional coverage (B-R07).
+      result.findings.add(DiagnosticDetail(
+        finding: dfTelemetryIdentityConflict,
+        severity: fsIncomplete,
+        instance: inst.instanceName,
+        detail: "the telemetry describes the same Pod more than once"))
+      incomplete = true
+      replicationComplete = false
+      archiveComplete = false
+      storageComplete = false
+      continue
+    authoritativePodUids.incl inst.podUid
     authoritative.add(inst)
 
     # The DIMENSIONS of the instance: the replication, the slots, the

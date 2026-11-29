@@ -92,9 +92,14 @@ proc serveTransport() {.thread, nimcall, gcsafe.} =
       emit("Content-Length: 65536\r\nConnection: close\r\n\r\n")
       discard nativesockets.send(clientHandle, addr header[0], length, 0)
       # The body is trickled in small parts with a pause between them.
+      #
+      # The trickle is BOUNDED. A server that trickles the whole body would
+      # keep the witness thread alive for minutes, and the qualification
+      # would depend on the speed of the host (R07).
       var offset = 0
-      while offset < serverBodyLength:
-        let part = min(64, serverBodyLength - offset)
+      let trickleLimit = min(serverBodyLength, 16384)
+      while offset < trickleLimit:
+        let part = min(64, trickleLimit - offset)
         serverAttempted += part
         let sent = nativesockets.send(clientHandle, addr serverBody[offset],
           part, 0)
@@ -102,7 +107,7 @@ proc serveTransport() {.thread, nimcall, gcsafe.} =
           serverDisconnected = true
           break
         offset += part
-        sleep(120)
+        sleep(60)
     of sbOversizedChunked:
       # The response is CHUNKED: it announces no content length, and the
       # body therefore arrives in chunks that the bound must stop.
@@ -215,7 +220,7 @@ proc runTransportWitnesses*(harness: Harness) =
   harness.check("M131", "the transport test server starts", validStarted,
     "the transport test server did not start")
   if validStarted:
-    let (code, body, status, received, overflowed) = curlPerform(
+    let (code, body, status, received, overflowed, encoded, peer) = curlPerform(
       "http://127.0.0.1:" & $validPort & "/metrics", 2000, 5000,
       1024 * 1024, "identity")
     harness.check("M131", "a valid exposition is retrieved",
@@ -223,6 +228,12 @@ proc runTransportWitnesses*(harness: Harness) =
       "code=" & $code & " status=" & $status)
     harness.check("M131", "the retrieved body is the served body",
       body == validBody, "the retrieved body differs")
+    harness.check("M131", "the peer address is reported",
+      peer.len > 0, "the peer address was not reported")
+    harness.check("M131", "the peer address is the loopback address",
+      peer == "127.0.0.1", "the peer address was " & peer)
+    harness.check("M131", "an uncompressed response is not rejected",
+      not encoded, "the response was rejected as compressed")
 
   # A CONNECTION that is refused is UNAVAILABLE.
   let refused = acquireMetrics(HttpConfig(

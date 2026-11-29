@@ -19,12 +19,14 @@ import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
 import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/adapters/metrics_http
+import ../../src/eaw/adapters/metrics_endpoint_config
 import ../../src/eaw/adapters/telemetry_finalize
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry
 import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry_assessment
+import ../../src/eaw/domain/endpoint_authority
 import ../support/harness
 import ../support/registry
 
@@ -284,7 +286,12 @@ proc runAcquisitionWitnesses*(harness: Harness) =
     configuration.managedSlotPrefix = ManagedSlotPrefix
     configuration.detail = "the archive backend was observed"
     let (collection, problems) = acquireTelemetryOverHttp(@[binding],
-      "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-http", configuration)
+      "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-http", configuration,
+      # The OBSERVED Pod address of the declared instance. The peer that
+      # answered on the loopback interface is therefore established to be
+      # the Pod, and the endpoint reaches the peer verified authority
+      # (B-R04).
+      @[("elephant-2", "127.0.0.1")])
     harness.check("M144", "the HTTP acquisition reports no problem",
       problems.len == 0, "the acquisition reported a problem")
     harness.check("M144", "the HTTP acquisition produces an instance",
@@ -296,6 +303,9 @@ proc runAcquisitionWitnesses*(harness: Harness) =
         acquired.instanceName == "elephant-2" and
           acquired.podUid == "uid-pod-elephant-2",
         "the acquired instance carries another identity")
+      harness.check("M144", "the endpoint association is verified",
+        acquired.endpointAuthority == eaEndpointVerified,
+        "got " & $acquired.endpointAuthority)
       harness.check("M144", "the acquired instance is available",
         acquired.available.state == esObserved and acquired.available.value,
         "the acquired instance was not available")

@@ -100,20 +100,18 @@ jobs:
           # the range check fails on a defect-free tree (R12).
           fetch-depth: 0
 
-      - name: Set up the pinned Nim toolchain
-        uses: jiro4989/setup-nim-action@5b76838c265084ddc64a185f493eeadb5e6c46d9 # v1.4.0
-        with:
-          nim-version: '2.2.4'
-
-      # The toolchain integrity is established for the NIM DISTRIBUTION
-      # itself.
+      # The Nim toolchain is INSTALLED FROM THE VERIFIED ARTIFACT.
       #
-      # The predecessor verified the integrity of the ACTIONLINT download
-      # and called that the toolchain verification. Those are DIFFERENT
-      # dependencies: the integrity of the actionlint archive says nothing
-      # about the integrity of the compiler that produces every executable
-      # of the qualification (B-R04).
-      - name: Verify the Nim toolchain distribution
+      # The predecessor installed the compiler with ``setup-nim-action`` and
+      # then downloaded a SEPARATE archive for verification. The integrity
+      # of that archive said nothing about the compiler that produced every
+      # executable of the qualification, and the recorded digests were
+      # PLACEHOLDERS that the workflow never even read (B-R01).
+      #
+      # The compiler is therefore downloaded ONCE, verified against the
+      # digest that the repository publishes, and THAT artifact is the
+      # compiler that the qualification executes.
+      - name: Install the verified Nim toolchain
         env:
           NIM_VERSION: '2.2.4'
         run: |
@@ -121,35 +119,45 @@ jobs:
           case "$(uname -s)" in
             Linux)
               ASSET="nim-${NIM_VERSION}-linux_x64.tar.xz"
-              DIGEST="a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0"
               ;;
             Darwin)
               ASSET="nim-${NIM_VERSION}-macosx_arm64.tar.xz"
-              DIGEST="b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1"
               ;;
             *)
-              echo "an unsupported platform for the toolchain verification"
+              echo "an unsupported platform for the toolchain installation"
               exit 1
               ;;
           esac
-          # The digest is published in the repository, so that the download
-          # is verified against a value that a reviewer can read. A
-          # placeholder digest is a FAILURE of the check, never a silent
-          # pass.
+          # The digests are published IN THE REPOSITORY, so that a reviewer
+          # can read them and re-derive them from the upstream release. A
+          # missing file is a FAILURE of the check, never a silent pass.
           if [ ! -f "ci/toolchain-digests.txt" ]; then
             echo "the recorded toolchain digests are missing"
             exit 1
           fi
-          RECORDED="$(grep -F "$ASSET" ci/toolchain-digests.txt | awk '{print $2}')"
+          RECORDED="$(awk -v asset="$ASSET" \
+            '$1 == asset {print $2}' ci/toolchain-digests.txt)"
+          URL="$(awk -v asset="$ASSET" \
+            '$1 == asset {print $3}' ci/toolchain-digests.txt)"
           if [ -z "$RECORDED" ]; then
             echo "the recorded digest of $ASSET is missing"
             exit 1
           fi
+          if [ -z "$URL" ]; then
+            echo "the recorded URL of $ASSET is missing"
+            exit 1
+          fi
+          # The digest is VERIFIED BEFORE the archive is unpacked, and the
+          # unpacked tree is the compiler that the qualification uses.
           curl --fail --silent --show-error --location \
-            --output "$ASSET" \
-            "https://nim-lang.org/download/${NIM_VERSION}/${ASSET}"
+            --output "$ASSET" "$URL"
           printf '%s  %s\n' "$RECORDED" "$ASSET" | sha256sum --check --strict
-          echo "the Nim distribution is verified"
+          mkdir -p "$HOME/.local/nim-toolchain"
+          tar -xJf "$ASSET" -C "$HOME/.local/nim-toolchain" --strip-components=1
+          # The PATH points at the VERIFIED tree, and it precedes every
+          # other Nim installation of the runner.
+          echo "$HOME/.local/nim-toolchain/bin" >> "$GITHUB_PATH"
+          echo "the verified Nim distribution is installed"
 
       # The HTTP transport of EAW is libcurl. The library must be present
       # on BOTH mandatory platforms, and the version that the transport
@@ -384,7 +392,11 @@ jobs:
   ci-gate:
     name: EAW CI Gate
     runs-on: ubuntu-24.04
+    # The aggregate gate DEPENDS on the workflow validation. The predecessor
+    # declared only the qualification, so a failed workflow validation did
+    # not necessarily prevent the required check from passing (B-R02).
     needs:
+      - workflow-validation
       - qualify
     if: ${{ always() }}
     timeout-minutes: 15
@@ -403,10 +415,34 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Set up the pinned Nim toolchain
-        uses: jiro4989/setup-nim-action@5b76838c265084ddc64a185f493eeadb5e6c46d9 # v1.4.0
-        with:
-          nim-version: '2.2.4'
+      # The aggregate job installs the SAME VERIFIED toolchain as the
+      # qualification jobs. The validator is built from the SAME CHECKED
+      # OUT source as the qualification that it validates, and it is built
+      # by the SAME verified compiler (B-R01, B-R02).
+      - name: Install the verified Nim toolchain
+        env:
+          NIM_VERSION: '2.2.4'
+        run: |
+          set -eu
+          ASSET="nim-${NIM_VERSION}-linux_x64.tar.xz"
+          if [ ! -f "ci/toolchain-digests.txt" ]; then
+            echo "the recorded toolchain digests are missing"
+            exit 1
+          fi
+          RECORDED="$(awk -v asset="$ASSET" \
+            '$1 == asset {print $2}' ci/toolchain-digests.txt)"
+          URL="$(awk -v asset="$ASSET" \
+            '$1 == asset {print $3}' ci/toolchain-digests.txt)"
+          if [ -z "$RECORDED" ] || [ -z "$URL" ]; then
+            echo "the recorded digest of $ASSET is missing"
+            exit 1
+          fi
+          curl --fail --silent --show-error --location \
+            --output "$ASSET" "$URL"
+          printf '%s  %s\n' "$RECORDED" "$ASSET" | sha256sum --check --strict
+          mkdir -p "$HOME/.local/nim-toolchain"
+          tar -xJf "$ASSET" -C "$HOME/.local/nim-toolchain" --strip-components=1
+          echo "$HOME/.local/nim-toolchain/bin" >> "$GITHUB_PATH"
 
       - name: Build the aggregate validator
         run: |
@@ -421,13 +457,22 @@ jobs:
       - name: Require the mandatory qualification
         env:
           QUALIFICATION_RESULT: ${{ needs.qualify.result }}
+          WORKFLOW_VALIDATION_RESULT: ${{ needs.workflow-validation.result }}
         run: |
           set -eu
           echo "the mandatory qualification result is $QUALIFICATION_RESULT"
+          echo "the workflow validation result is $WORKFLOW_VALIDATION_RESULT"
           # A cancelled, a skipped and a failed mandatory job are all a
           # failure of the gate. A cancelled run is never evidence.
           if [ "$QUALIFICATION_RESULT" != "success" ]; then
             echo "the mandatory qualification did not succeed"
+            exit 1
+          fi
+          # The workflow validation is a MANDATORY dependency. A workflow
+          # definition that does not validate is never evidence of a
+          # qualification (B-R02).
+          if [ "$WORKFLOW_VALIDATION_RESULT" != "success" ]; then
+            echo "the workflow validation did not succeed"
             exit 1
           fi
           echo "QUALIFICATION: PASS"

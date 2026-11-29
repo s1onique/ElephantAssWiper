@@ -53,17 +53,24 @@ const
   SuiteBinaries* = ["test_unit", "test_integration", "test_contract",
                      "test_process", "test_telemetry", "test_qualification"]
     ## The executable of every mandatory suite.
-  SuiteDeadlineMs* = 120000
+  SuiteDeadlineMs* = 300000
     ## The bounded lifetime of one suite execution.
+    ##
+    ## The deadline accommodates the TLS qualification, which generates an
+    ## EPHEMERAL certificate authority with the local OpenSSL. The
+    ## deadline is a BOUND and not an absence of one: a suite that hangs
+    ## is still terminated (R03).
   ReceiptSchemaVersion* = "eaw.receipt/v2"
     ## The schema version of the receipt document.
   GateBinaries* = ["gates", "receipt", "eaw", "proc_helper", "watchdog",
-                    "runner_probe", "ci_gate"]
+                    "runner_probe", "ci_gate", "tls_probe"]
     ## The gate executables, which are part of the executable provenance.
     ## The independent supervisor is included: it supervises the process
     ## qualification from outside the runner under test (R06). The scenario
     ## process is included: it invokes the production runner and serialises
-    ## its real result (B02).
+    ## its real result (B02). The TLS probe is included: it is the
+    ## executable that exercises the TLS contract against a local server,
+    ## and the telemetry suite executes it (B-R13).
   EvidenceDirName* = "build/evidence"
     ## The ignored directory that holds the ordinary qualification output.
   HistoricalReceipt* = ".factory/evidence/ACT-EAW-M0-FOUNDATION-CORRECTION-01/09-test-receipt.json"
@@ -175,6 +182,7 @@ proc buildAll(root: string; problems: var seq[string]): seq[string] =
       of "watchdog": "tests/support/watchdog.nim"
       of "runner_probe": "tests/support/runner_probe.nim"
       of "ci_gate": "tools/ci_gate.nim"
+      of "tls_probe": "tests/support/tls_probe.nim"
       else: ""
     let (ok, detail) = buildExecutable(root, root / "bin" / binary, entry,
       ".nimcache/qualification/" & binary)

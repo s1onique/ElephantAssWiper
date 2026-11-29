@@ -18,6 +18,7 @@ import std/options
 import ./observation
 import ./archive_backend
 import ./acquisition_identity
+import ./endpoint_authority
 
 type
   TelemetryProvenance* = object
@@ -200,6 +201,12 @@ type
       ## of a primary are attached to a standby (W4, B-R08).
     available*: ObservedFlag
       ## Whether the exporter answered.
+    endpointAuthority*: EndpointAuthority
+      ## The AUTHORITY of the endpoint that produced this exposition.
+      ##
+      ## The authority is PROVISIONAL unless the HTTP peer was established
+      ## to be the observed Pod. A provisional exposition never establishes
+      ## an authoritative instance identity (B-R04).
     inRecovery*: ObservedFlag
       ## Whether the instance is in recovery.
     walReceiverUp*: ObservedFlag

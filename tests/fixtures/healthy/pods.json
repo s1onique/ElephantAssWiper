@@ -46,6 +46,7 @@
         ]
       },
       "status": {
+        "podIP": "127.0.0.1",
         "phase": "Running",
         "conditions": [
           {
@@ -99,6 +100,7 @@
         ]
       },
       "status": {
+        "podIP": "10.42.0.12",
         "phase": "Running",
         "conditions": [
           {
@@ -152,6 +154,7 @@
         ]
       },
       "status": {
+        "podIP": "10.42.0.13",
         "phase": "Running",
         "conditions": [
           {

@@ -1,0 +1,20 @@
+# The SHA-256 digests of the pinned Nim toolchain distributions.
+#
+# Every digest was computed from the upstream release asset itself, and the
+# assets are published by the Nim project at the release tag that carries
+# the version. The URL of every asset is recorded next to its digest, so
+# that a reviewer can re-derive the digest from the upstream source.
+#
+# The workflow INSTALLS the compiler from the artifact whose digest is
+# recorded here. The predecessor verified the integrity of a SEPARATE
+# archive and then executed the compiler that the setup action had
+# installed, so the verification never covered the compiler that actually
+# produced the qualification (B-R01).
+#
+# The format is: <asset name> <sha256> <url>
+#
+# nim-2.2.4-linux_x64.tar.xz
+nim-2.2.4-linux_x64.tar.xz 791802138aaf19c8579232c50b4998ce2ae2928b791127ce5b4ef3c7af53fb46 https://github.com/nim-lang/nightlies/releases/download/2025-04-22-version-2-2-f7145dd26efeeeb6eeae6fff649db244d81b212d/nim-2.2.4-linux_x64.tar.xz
+#
+# nim-2.2.4-macosx_arm64.tar.xz
+nim-2.2.4-macosx_arm64.tar.xz 86391e69225feae2c8ea54eadf560307aaf35b9b8f0bf7df40ffa84fceb2ee74 https://github.com/nim-lang/nightlies/releases/download/2025-04-22-version-2-2-f7145dd26efeeeb6eeae6fff649db244d81b212d/nim-2.2.4-macosx_arm64.tar.xz

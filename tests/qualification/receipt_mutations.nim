@@ -41,6 +41,12 @@ proc syntheticReceipt(): (bool, JsonNode, string) =
   var document = newJObject()
   document["schema_version"] = %ExpectedReceiptSchema
   document["status"] = %"passed"
+  # The receipt is SYNTHETIC. It carries no execution evidence, and the
+  # document says so, so that a synthetic receipt can never be mistaken
+  # for a receipt of a genuine qualification (B-R03).
+  document["synthetic"] = %true
+  document["synthetic_reason"] = %("the receipt was constructed by the " &
+    "qualification suite, and it carries no execution evidence")
   document["subject_authority"] = %"git"
   document["subject_sha256"] = %subjectDigestOf(manifest)
   document["registry_sha256"] = %registryDigest()
@@ -92,7 +98,7 @@ proc syntheticReceipt(): (bool, JsonNode, string) =
   var executables: JsonNode = newJArray()
   for binary in ["eaw", "gates", "receipt", "ci_gate", "test_unit",
                  "test_integration", "test_contract", "test_process",
-                 "test_telemetry", "test_qualification"]:
+                 "test_telemetry", "test_qualification", "tls_probe"]:
     var executable = newJObject()
     executable["binary"] = %binary
     executable["sha256"] = %("a".repeat(64))

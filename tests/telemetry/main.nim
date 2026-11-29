@@ -219,11 +219,20 @@ proc runTelemetryQualification*(): int =
     laggedAssessment.findings.len > 0,
     "the assessment produced no evidence at all")
 
+  # The TLS witness runs BEFORE the loopback transport witnesses.
+  #
+  # The TLS probe is a SEPARATE executable, and the probe inherits every
+  # file descriptor of this process. A loopback server that is still
+  # running when the probe starts would hold an inherited descriptor open,
+  # and the probe would then never complete (R07).
+  #
+  # The order of the witness groups is ARBITRARY, and this order keeps the
+  # qualification deterministic.
+  runTlsWitnesses(harness)
   runParserWitnesses(harness)
   runContractWitnesses(harness)
   runAcquisitionWitnesses(harness)
   runTransportWitnesses(harness)
-  runTlsWitnesses(harness)
   runCliPathWitnesses(harness)
   runIdentityWitnesses(harness)
 
