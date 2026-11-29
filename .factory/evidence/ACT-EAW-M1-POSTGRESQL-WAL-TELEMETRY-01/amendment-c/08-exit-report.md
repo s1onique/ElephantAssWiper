@@ -7,13 +7,6 @@ FINAL_HEAD: f5153df7eed738871b1fe55174de4e23bc0e1882
 SUBJECT_SHA256: e07990a78cb893d3ce817337f0ae9764bda752b266caa7c9301d00c0555de670
 REGISTRY_SHA256: 239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680
 
-The FINAL_HEAD is the commit that carries the receipt and the report. It
-is published AFTER the tested head, because a qualification receipt
-describes the source that was TESTED and not the evidence that describes
-it. The TESTED_HEAD is therefore the authoritative identity of the tested
-source, and the FINAL_HEAD is the identity of the tree that carries the
-evidence.
-
 RESIDUAL_FINDINGS_REPRODUCED: 17
 RESIDUAL_FINDINGS_CLOSED: 17
 RESIDUAL_FINDINGS_OPEN: 0
@@ -51,6 +44,13 @@ MERGED: false
 
 M1_VERDICT: PARTIAL_M1_TELEMETRY
 CI_VERDICT: CI_CONFIGURED_REMOTE_PENDING
+
+The FINAL_HEAD is the commit that carries the receipt and the report. It
+is published AFTER the tested head, because a qualification receipt
+describes the source that was TESTED and not the evidence that describes
+it. The TESTED_HEAD is therefore the authoritative identity of the tested
+source, and the FINAL_HEAD is the identity of the tree that carries the
+evidence.
 
 BLOCKERS:
   - the remote platform qualification has NOT been executed. The workflow
