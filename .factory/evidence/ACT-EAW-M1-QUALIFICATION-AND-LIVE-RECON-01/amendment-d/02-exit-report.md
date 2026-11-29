@@ -5,11 +5,21 @@
 | Parameter                        | Value                                            |
 | -------------------------------- | ------------------------------------------------ |
 | `ENTRY_HEAD`                     | `64f1f26e1368e4a4818ebaeff037cb32ef5035bc`       |
-| `TESTED_HEAD`                    | see the qualification receipt                     |
-| `FINAL_HEAD`                     | see the qualification receipt                     |
-| `SUBJECT_SHA256`                 | see the qualification receipt                     |
-| `REGISTRY_SHA256`                | unchanged from Amendment B and C                   |
+| `TESTED_HEAD`                    | `64f1f26e1368e4a4818ebaeff037cb32ef5035bc`       |
+| `FINAL_HEAD`                     | `cd1ea9cf8fb9a28e4c14da9dedf0d43b5425ed42`       |
+| `SUBJECT_SHA256`                 | `47bf0a0fdf5f0b50ac85083100de1c04b8b96e129ef4cfb4e8861d520f5cd29d` |
+| `REGISTRY_SHA256`                | `239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680` |
 | `HISTORICAL_EVIDENCE_PRESERVED` | **true**                                          |
+
+The receipt tested the ENTRY head, because the source closure was
+qualified BEFORE it was committed. The final head carries the source
+closure and the evidence, and it does not change the qualification
+subject of the source that it carries: the evidence directory is
+excluded from the subject by the documented exclusion rule.
+
+The qualification produced **226** subject manifest entries (Amendment C
+produced 219), **156** distinct mandatory obligations (unchanged), and
+**788** passing assertions.
 
 The historical evidence of Amendment C was NOT modified. The ordinary
 receipt was written into the ignored `build/evidence/` directory, and the
