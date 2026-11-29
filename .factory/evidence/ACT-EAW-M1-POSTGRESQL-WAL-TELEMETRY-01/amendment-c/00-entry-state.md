@@ -45,6 +45,8 @@ qualification reuses the EXISTING M131 and M139 obligations.
 ## The commits of the amendment
 
 ```
+5e3cdaa docs(eaw): publish the Amendment C evidence and the receipt promotion target
+3a12aab fix(eaw): separate the local and the aggregate receipt validation
 ecbe865 feat(eaw): qualify the operational CLI path and the acquisition identity
 1617d8b test(eaw): qualify the bounded transport and the TLS contract
 8809df9 feat(eaw): replace the HTTP transport with libcurl and close the CI receipt bypasses
