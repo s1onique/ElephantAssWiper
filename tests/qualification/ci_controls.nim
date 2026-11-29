@@ -55,6 +55,12 @@ proc runCiGateWitnesses*(harness: Harness) =
   passing.expectedRegistry = "r" & "s"
   passing.receiptPlatform = "Linux/x86_64"
   passing.subjectManifestEntries = 1
+  # The subject authority and the tested commit. Both are facts that the
+  # receipt must carry, and both are compared with the expected values
+  # (B-R16).
+  passing.receiptSubjectAuthority = "git"
+  passing.receiptTestedHead = "abc"
+  passing.expectedTestedHead = "abc"
 
   # CI01 an incorrect expected architecture is rejected.
   harness.setCase("ci-gate")

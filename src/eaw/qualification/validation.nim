@@ -60,7 +60,7 @@ proc validateRecords*(records: seq[JsonNode]): RecordResult =
       result.ok = false
       return
     for field in ["schema_version", "suite", "witness_id", "case_id", "status",
-                  "assertions_executed", "assertions_failed"]:
+                  "assertions_executed", "assertions_failed", "assertion_id"]:
       if not record.hasKey(field):
         result.problems.add "an execution record is missing the field '" &
           field & "'"
@@ -84,6 +84,10 @@ proc validateRecords*(records: seq[JsonNode]): RecordResult =
     if record["assertions_failed"].getInt != 0:
       result.problems.add "the witness '" & record["witness_id"].getStr &
         "' reported a failed assertion"
+      result.ok = false
+      return
+    if record["assertion_id"].getStr.len == 0:
+      result.problems.add "an execution record carries no assertion identity"
       result.ok = false
       return
     let key = recordIdentity(record)

@@ -198,6 +198,8 @@ proc main(): int =
   # values (B-R16, B-R17).
   input.receiptTestedHead = if receipt.hasKey("tested_head"):
     receipt["tested_head"].getStr else: ""
+  input.receiptSubjectAuthority = if receipt.hasKey("subject_authority"):
+    receipt["subject_authority"].getStr else: ""
   if receipt.hasKey("subject_authority"):
     let authority = receipt["subject_authority"].getStr
     if authority != "git":
@@ -300,9 +302,15 @@ proc main(): int =
         input.missingExecutables.add executable["binary"].getStr
         continue
       executableNames.add executable["binary"].getStr
-  for binary in ["eaw", "gates", "receipt", "ci_gate"]:
+  # The REQUIRED executables. The receipt must carry the identity of every
+  # one of them, including the TEST executables. The predecessor required
+  # only the four production binaries, so a receipt that carried no
+  # identity of a test executable satisfied the gate (B-R17).
+  for binary in ["eaw", "gates", "receipt", "ci_gate", "test_unit",
+                 "test_integration", "test_contract", "test_process",
+                 "test_telemetry", "test_qualification"]:
     if binary notin executableNames:
-      input.missingExecutables.add binary
+      input.absentExecutables.add binary
 
   # The PUBLISHED subject manifest. The coverage of the subject must be
   # verifiable, not merely a cardinality (M1-F16, W6A).
@@ -325,39 +333,22 @@ proc main(): int =
       let uncovered = reconcileSubjectPaths(root, manifest)
       for path in uncovered:
         input.subjectManifestMissing.add path
-      # The published entries are compared with the canonical entries.
-      var canonical = initTable[string, SubjectEntry]()
+      # The published entries and the canonical entries are handed to the
+      # PRODUCTION gate, which compares them. The comparison lives in ONE
+      # place, so that the tool and the negative controls apply the same
+      # rule (B-R16).
       for entry in manifest.entries:
-        canonical[entry.path] = entry
-      var seenPaths: seq[string] = @[]
+        input.canonicalManifest.add(PublishedManifestEntry(path: entry.path,
+          mode: entry.mode, digest: entry.digest))
       for entry in receipt["subject_manifest"].items:
         if entry.kind != JObject or not entry.hasKey("path"):
-          input.subjectManifestMissing.add(
-            "a published manifest entry carries no path")
+          input.publishedManifest.add(PublishedManifestEntry(path: "",
+            mode: "", digest: ""))
           continue
-        let path = entry["path"].getStr
-        if path in seenPaths:
-          input.subjectManifestMissing.add(
-            "the published manifest duplicates the path '" & path & "'")
-          continue
-        seenPaths.add(path)
-        if path notin canonical:
-          input.subjectManifestMissing.add(
-            "the published manifest carries the untracked path '" & path & "'")
-          continue
-        let expected = canonical[path]
-        if not entry.hasKey("mode") or entry["mode"].getStr != expected.mode:
-          input.subjectManifestMissing.add(
-            "the published manifest carries the wrong mode for '" & path & "'")
-        if not entry.hasKey("digest") or
-           entry["digest"].getStr != expected.digest:
-          input.subjectManifestMissing.add(
-            "the published manifest carries the wrong digest for '" & path & "'")
-      # Every canonical entry must be published.
-      for path in canonical.keys:
-        if path notin seenPaths:
-          input.subjectManifestMissing.add(
-            "the published manifest omits the tracked input '" & path & "'")
+        input.publishedManifest.add(PublishedManifestEntry(
+          path: entry["path"].getStr,
+          mode: (if entry.hasKey("mode"): entry["mode"].getStr else: ""),
+          digest: (if entry.hasKey("digest"): entry["digest"].getStr else: "")))
     else:
       # The checkout carries no Git authority: the manifest cannot be
       # reconciled, and the gate says so rather than passing quietly.

@@ -21,6 +21,7 @@ import ../support/qualification
 import ./subject_controls
 import ./execution_controls
 import ./ci_controls
+import ./receipt_controls
 
 proc repoRoot(): string =
   currentSourcePath().parentDir().parentDir().parentDir()
@@ -167,6 +168,7 @@ proc runQualificationWitnesses*(): int =
   runExecutionControlWitnesses(harness)
   runExecutionControlWitnesses2(harness)
   runCiGateWitnesses(harness)
+  runReceiptControlWitnesses(harness)
 
   let failures = harness.report()
   if failures > 0:

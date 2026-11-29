@@ -17,9 +17,18 @@
 ## The module is pure: it reads no file and consults no clock. The caller
 ## supplies the observed facts.
 
-import std/[json, strutils]
+import std/[strutils, tables]
 
 type
+  PublishedManifestEntry* = object
+    ## One entry of a published subject manifest.
+    path*: string
+      ## The repository-relative path.
+    mode*: string
+      ## The executable bit, ``"100644"`` or ``"100755"``.
+    digest*: string
+      ## The SHA-256 digest of the content.
+
   CiValidationMode* = enum
     ## The authority of the platform of a validated receipt.
     ##
@@ -73,6 +82,16 @@ type
       ## once. A duplicated registry is an invalid registry.
     missingExecutables*: seq[string]
       ## The executables whose identity the receipt does not carry.
+    absentExecutables*: seq[string]
+      ## The REQUIRED executables whose identity the receipt does not
+      ## carry.
+    requiredExecutables*: seq[string]
+      ## The executables whose identity the receipt MUST carry.
+      ##
+      ## The list covers the production executables AND the test
+      ## executables. The predecessor required only the four production
+      ## binaries, so a receipt that carried no identity of a test
+      ## executable satisfied the gate (B-R17).
     missingRecords*: seq[string]
       ## The mandatory suites whose execution records the receipt does not
       ## carry.
@@ -89,12 +108,27 @@ type
     subjectManifestMissing*: seq[string]
       ## The tracked qualification inputs that the published subject
       ## manifest does not cover.
+    publishedManifest*: seq[PublishedManifestEntry]
+      ## The subject manifest that the receipt publishes.
+      ##
+      ## The published entries are compared with the CANONICAL manifest of
+      ## the checkout, entry by entry. The predecessor reconciled the
+      ## checkout with ITSELF, so a receipt that published an unrelated
+      ## path satisfied the manifest check (B-R16).
+    canonicalManifest*: seq[PublishedManifestEntry]
+      ## The canonical subject manifest of the checkout.
     mode*: CiValidationMode
       ## The validation mode of the gate.
     expectedTestedHead*: string
       ## The commit that the caller expects the receipt to have tested.
     receiptTestedHead*: string
       ## The commit that the receipt reports as tested.
+    receiptSubjectAuthority*: string
+      ## The authority that the receipt reports for its subject identity.
+      ##
+      ## A receipt whose subject was derived from a filesystem walk is NOT
+      ## authoritative, and the gate rejects it: the qualification of a
+      ## tracked subject requires the Git manifest (B-R16).
 
   CiGateResult* = object
     ## The result of the gate evaluation.
@@ -109,6 +143,18 @@ const
     ## An unknown schema is a rejection, never a bypass: a receipt of an
     ## unknown shape cannot be validated by rules that were written for
     ## another shape (M1-F19, W6A).
+
+proc isHexadecimal*(text: string): bool =
+  ## True when the text is a lowercase hexadecimal digest.
+  ##
+  ## A LENGTH check alone accepts 64 arbitrary characters, and a forged
+  ## digest must not satisfy the gate (B-R17).
+  if text.len != 64:
+    return false
+  for ch in text:
+    if not (ch in {'0' .. '9'} or ch in {'a' .. 'f'}):
+      return false
+  true
 
 proc evaluateCiGate*(input: CiGateInput): CiGateResult =
   ## Evaluates one qualification run against the CI gate rules.
@@ -163,6 +209,15 @@ proc evaluateCiGate*(input: CiGateInput): CiGateResult =
       result.problems.add "the platform of the receipt is not the expected " &
         "producer platform"
 
+  # The AUTHORITY of the subject identity. A receipt whose subject was
+  # derived from a filesystem walk carries no authority, and the gate
+  # rejects it (B-R16).
+  if input.receiptSubjectAuthority.len == 0:
+    result.problems.add "the qualification receipt carries no subject authority"
+  elif input.receiptSubjectAuthority != "git":
+    result.problems.add "the qualification receipt carries a non-authoritative " &
+      "subject authority"
+
   # The tested commit. The receipt must have tested the commit that the
   # caller expects. A receipt of another commit does not qualify this
   # commit, even when its subject identity agrees (B-R16).
@@ -215,6 +270,13 @@ proc evaluateCiGate*(input: CiGateInput): CiGateResult =
   if input.missingExecutables.len > 0:
     result.problems.add "the qualification receipt carries no identity for " &
       "the executables: " & input.missingExecutables.join(", ")
+  # The REQUIRED executables. Every one of them must be covered by the
+  # identities that the receipt carries. The predecessor required only the
+  # four production binaries, so a receipt that carried no identity of a
+  # TEST executable satisfied the gate (B-R17).
+  if input.absentExecutables.len > 0:
+    result.problems.add "the qualification receipt carries no identity for " &
+      "the required executables: " & input.absentExecutables.join(", ")
 
   # The published subject manifest. The coverage of the subject must be
   # verifiable, not merely a cardinality (M1-F16, W6A).
@@ -223,6 +285,48 @@ proc evaluateCiGate*(input: CiGateInput): CiGateResult =
   if input.subjectManifestMissing.len > 0:
     result.problems.add "the published subject manifest omits the tracked " &
       "qualification inputs: " & input.subjectManifestMissing.join(", ")
+
+  # The published manifest is compared with the CANONICAL manifest. The
+  # comparison is by PATH, MODE and DIGEST, and it is a SET comparison: a
+  # published entry that the canonical manifest does not carry is a
+  # REJECTION, and a canonical entry that the receipt does not publish is
+  # a REJECTION as well (B-R16).
+  #
+  # The predecessor reconciled the checkout with ITSELF, so a receipt
+  # whose manifest held ONE unrelated path satisfied the check.
+  if input.publishedManifest.len > 0 or input.canonicalManifest.len > 0:
+    var canonical = initTable[string, PublishedManifestEntry]()
+    for entry in input.canonicalManifest:
+      canonical[entry.path] = entry
+    var seen: seq[string] = @[]
+    for entry in input.publishedManifest:
+      if entry.path in seen:
+        result.problems.add "the published subject manifest duplicates the " &
+          "path '" & entry.path & "'"
+        continue
+      seen.add entry.path
+      if entry.path notin canonical:
+        result.problems.add "the published subject manifest carries the " &
+          "untracked path '" & entry.path & "'"
+        continue
+      let expected = canonical[entry.path]
+      if entry.mode != expected.mode:
+        result.problems.add "the published subject manifest carries the " &
+          "wrong mode for '" & entry.path & "'"
+      if entry.digest != expected.digest:
+        result.problems.add "the published subject manifest carries the " &
+          "wrong digest for '" & entry.path & "'"
+    for entry in input.canonicalManifest:
+      if entry.path notin seen:
+        result.problems.add "the published subject manifest omits the " &
+          "tracked input '" & entry.path & "'"
+    # A digest that is not a lowercase hexadecimal SHA-256 digest is not a
+    # digest (B-R17).
+    for entry in input.publishedManifest:
+      if entry.digest.len != 64 or not isHexadecimal(entry.digest):
+        result.problems.add "the published subject manifest carries a " &
+          "malformed digest for '" & entry.path & "'"
+        break
 
   if input.committedEvidenceModified:
     result.problems.add "the committed historical evidence was modified"

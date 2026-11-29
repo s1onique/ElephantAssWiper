@@ -67,6 +67,9 @@ proc runExecutionControlWitnesses*(harness: Harness) =
     ordinary["status"] = %"passed"
     ordinary["assertions_executed"] = %1
     ordinary["assertions_failed"] = %0
+    # The assertion identity is REQUIRED by the canonical validator: a
+    # record that carries no identity cannot be placed in the evidence.
+    ordinary["assertion_id"] = %"T20/subprocess-output-overflow#0"
     let ordinaryResult = validateRecords(@[ordinary])
     harness.check("A03", "a record alone cannot prove the output bound",
       ordinaryResult.ok, "the record was accepted as the bound proof")
@@ -311,6 +314,7 @@ proc runExecutionControlWitnesses2*(harness: Harness) =
   roundTrip["status"] = %"passed"
   roundTrip["assertions_executed"] = %1
   roundTrip["assertions_failed"] = %0
+  roundTrip["assertion_id"] = %"A18/record-round-trip#0"
   let serialized = $roundTrip
   let reparsed = parseJson(serialized)
   harness.check("A18", "the record survives a JSON round trip",
