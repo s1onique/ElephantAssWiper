@@ -14,6 +14,7 @@ import ./identity
 import ./observation
 import ./mapping
 import ./lease
+import ./cluster_configuration
 
 type
   CollectedResources* = object
@@ -389,6 +390,10 @@ proc normalizeObservation*(resources: CollectedResources;
     if not inScope(cluster.identity.namespace, target):
       continue
     var observation = cluster
+    # The OBSERVED configuration of the Cluster. The archive backend and
+    # the managed slot prefix are derived from the observed specification,
+    # never from a default and never from a synthetic manifest (B-R11).
+    observation.configuration = clusterConfigurationOf(clusterNode)
 
     # A bootstrap Job is a Job. It never becomes an instance Pod (C13).
     var activeBootstrap = false

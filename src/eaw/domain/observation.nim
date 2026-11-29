@@ -9,6 +9,7 @@
 import std/tables, std/options
 
 import ./identity
+import ./cluster_configuration
 
 type
   EvidenceState* = enum
@@ -83,8 +84,13 @@ type
       ## Deprecated ``role`` label.
     nodeName*: Observed
     storage*: seq[StorageIdentity]
-    ownedByCluster*: Evidence
+    ownedByCluster*: ObservedBool
       ## Whether the Pod's owner reference matches the observed Cluster UID.
+      ##
+      ## The ownership is a BOOLEAN observation, and the boolean VALUE
+      ## carries the authority: an observed ownership of FALSE is an
+      ## observed result, and it never establishes the ownership of the
+      ## Pod (B-R07).
     fenced*: ObservedBool
     initContainers*: seq[string]
       ## Names of init containers, used for bootstrap detection on CNPG 1.31+.
@@ -109,6 +115,14 @@ type
   ClusterObservation* = object
     ## Everything observed about a single CNPG Cluster.
     identity*: ClusterIdentity
+    configuration*: ObservedClusterConfiguration
+      ## The OBSERVED configuration of the Cluster.
+      ##
+      ## The archive backend and the managed slot prefix are CONFIGURATION,
+      ## and they are derived from the observed specification. The
+      ## predecessor read them from a synthetic fixture manifest, so the
+      ## operational path never established the archive backend at all
+      ## (B-R11, B-R14).
     desiredInstances*: ObservedInt
     statusInstances*: ObservedInt
     readyInstances*: ObservedInt

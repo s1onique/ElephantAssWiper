@@ -15,6 +15,7 @@ import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/telemetry_assessment
 import ../support/harness
 import ../support/registry
@@ -127,11 +128,17 @@ proc runIdentityWitnesses*(harness: Harness) =
   # and no archive evidence is NOT an archive success (W5, M116).
   harness.setCase("telemetry-archive")
   let parsed = parseExposition("""
+    cnpg_collector_up 1
     cnpg_collector_first_recoverability_point 1.63238406e+09
     cnpg_collector_last_available_backup_timestamp 1.63238406e+09
     """)
-  let backupInstance = collectInstance(parsed.samples, "elephant-1", "uid-1",
-    "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c5", "fixture")
+  # The instance carries the Pod UID that the OBSERVED topology carries,
+  # so that the identity gate accepts it and the recoverability is
+  # assessed from an AUTHORITATIVE instance. An instance whose identity
+  # was not established carries no recoverability authority (B-R10).
+  let backupInstance = collectInstance(parsed.samples, "elephant-1",
+    "uid-pod-elephant-1", "uid-cluster-elephant", "2026-01-01T00:00:00Z",
+    "c5", "fixture")
   harness.check("M136", "the recoverability point is observed",
     backupInstance.firstRecoverabilityPoint.isKnown)
   harness.check("M136", "the last available backup is observed",

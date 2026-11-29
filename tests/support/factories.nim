@@ -36,7 +36,11 @@ proc makeInstance*(name: string; role: string = "replica";
   inst.legacyRoleLabel = Observed(state: esMissing,
     detail: "deprecated role label was not reported")
   inst.nodeName = Observed(state: esObserved, value: nodeName)
-  inst.ownedByCluster = Evidence(state: ownedState)
+  # The ownership carries the BOOLEAN value: an observed ownership of
+  # FALSE is an observed result and never establishes the ownership
+  # authority of the instance (B-R07).
+  inst.ownedByCluster = ObservedBool(state: ownedState,
+    value: ownedState == esObserved)
   inst.fenced = ObservedBool(state: esObserved, value: false)
   inst.initContainers = initContainers
   inst.bootstrapJobActive = ObservedBool(state: esObserved, value: bootstrapJob)

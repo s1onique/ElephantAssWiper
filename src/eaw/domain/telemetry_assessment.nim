@@ -52,6 +52,8 @@ proc slotRetentionBelongsToLaggingReplica*(inst: InstanceTelemetry;
   var retaining = 0
   var belonging = 0
   for slot in inst.slots:
+    # A LOGICAL slot retains WAL, but it never belongs to a CNPG standby.
+    # It is therefore always an INDEPENDENT retention mechanism (B-R14).
     if slot.slotType != "physical":
       continue
     if slot.retentionDistance.state != esObserved or
@@ -99,6 +101,12 @@ proc assessTelemetry*(cluster: ClusterObservation;
   var archiveFindings = 0
   var replicationFindings = 0
   var incomplete = false
+  # The AUTHORITATIVE collection. It holds only the instances that the
+  # identity gate accepted, and EVERY downstream assessment consumes it.
+  # The predecessor passed the ORIGINAL, unfiltered instances to the
+  # recoverability assessor, so a foreign instance could contribute to a
+  # healthy recoverability (B-R10).
+  var authoritative: seq[InstanceTelemetry] = @[]
   # The completeness of every dimension is tracked SEPARATELY. A gap in
   # one dimension never conceals a gap in another, and none of them may be
   # established by the ABSENCE of a finding (M1-F07, W4).
@@ -135,6 +143,13 @@ proc assessTelemetry*(cluster: ClusterObservation;
       # The ownership is carried by the evidence STATE: an observed
       # ownership means that the owner of the Pod is the observed cluster.
       if observed.ownedByCluster.state != esObserved:
+        bindingDetail = "the ownership of the instance was not observed"
+        continue
+      if not observed.ownedByCluster.value:
+        # An OBSERVED ownership of FALSE is an observed result, and it
+        # does NOT establish the ownership authority of the instance. The
+        # predecessor accepted every observed ownership, including a
+        # negative one (B-R07).
         bindingDetail = "the instance is not owned by the observed cluster"
         continue
       inc matches
@@ -192,6 +207,9 @@ proc assessTelemetry*(cluster: ClusterObservation;
       continue
 
     inc boundInstances
+    # The instance is AUTHORITATIVE: it is bound to a uniquely owned
+    # instance of the observed topology, and its exporter answered.
+    authoritative.add(inst)
 
     # The DIMENSIONS of the instance: the replication, the slots, the
     # archiving and the WAL storage. Every dimension reports its own
@@ -236,8 +254,12 @@ proc assessTelemetry*(cluster: ClusterObservation;
   # The recoverability rules live in the archive authority module, so that
   # the deprecated metrics and the backend authority are decided in ONE
   # place (M1-F08).
+  # The recoverability consumes the AUTHORITATIVE collection. A foreign
+  # instance, an instance whose identity was not established and an
+  # instance whose exporter did not answer carry no authority here
+  # (B-R10).
   let (recoverability, recoverabilityComplete, recoverabilityReasons) =
-    assessRecoverability(telemetry.archiveBackend, telemetry.instances)
+    assessRecoverability(telemetry.archiveBackend, authoritative)
   for reason in recoverabilityReasons:
     result.findings.add(DiagnosticDetail(
       finding: dfTelemetryIncomplete,
@@ -246,36 +268,45 @@ proc assessTelemetry*(cluster: ClusterObservation;
 
   # The independent causes.
   #
-  # MULTIPLE_RETENTION_CAUSES requires GENUINELY DISTINCT retention
-  # mechanisms. A slow replica and the slot that RETAINS ITS OWN WAL are
-  # two SYMPTOMS of one mechanism: the slot exists because the replica
+  # MULTIPLE_RETENTION_CONDITIONS requires GENUINELY DISTINCT retention
+  # CONDITIONS. A slow replica and the slot that RETAINS ITS OWN WAL are
+  # two SYMPTOMS of one condition: the slot exists because the replica
   # fell behind, and the replica falls behind because the WAL is retained
   # (M1-F07, W4).
   #
-  # The mechanisms are counted by their KIND: an archival mechanism and a
-  # replication mechanism are distinct; two replication symptoms are not.
-  var archivalMechanism = archiveFindings > 0
-  var replicationMechanism = false
-  var slotMechanism = false
-  for inst in telemetry.instances:
+  # The conditions are represented as TYPED, DEDUPLICATED IDENTITIES
+  # rather than as counters. The predecessor consulted the CLUSTER
+  # GLOBAL counters inside the PER INSTANCE loop, so one instance could
+  # turn a symptom of another instance into an independent condition
+  # (B-R13).
+  #
+  # The finding reports CONDITIONS and not CAUSES: the evidence
+  # establishes that more than one condition holds, and it does not
+  # establish which condition caused the accumulation (B-R13).
+  var archivalCondition = archiveFindings > 0
+  var replicationCondition = false
+  var slotCondition = false
+  for inst in authoritative:
     # A slot whose consumer is a REPLICA that is itself lagging is a
-    # symptom of the replica lag, not a second mechanism.
+    # symptom of the replica lag, not a second condition.
     let slotIsReplicaSymptom = slotRetentionBelongsToLaggingReplica(inst,
       laggingReplicas)
-    if slotFindings > 0 and not slotIsReplicaSymptom:
-      slotMechanism = true
-    if replicationFindings > 0:
-      replicationMechanism = true
-  var mechanismCount = 0
-  if archivalMechanism:
-    inc mechanismCount
-  if replicationMechanism:
-    inc mechanismCount
-  if slotMechanism:
-    inc mechanismCount
-  if mechanismCount > 1:
+    # The slot conditions are counted PER INSTANCE. The cluster global
+    # counter never decides the condition of one instance (B-R13).
+    if slotFindingsOf(inst) > 0 and not slotIsReplicaSymptom:
+      slotCondition = true
+    if replicationFindingsOf(inst) > 0:
+      replicationCondition = true
+  var conditionCount = 0
+  if archivalCondition:
+    inc conditionCount
+  if replicationCondition:
+    inc conditionCount
+  if slotCondition:
+    inc conditionCount
+  if conditionCount > 1:
     result.findings.add(DiagnosticDetail(
-      finding: dfMultipleRetentionCauses,
+      finding: dfMultipleRetentionConditions,
       severity: fsInvestigation,
       detail: "independent evidence of more than one retention condition"))
 
@@ -345,7 +376,7 @@ proc `$`*(finding: DiagnosticFinding): string =
   of dfArchiveBacklogObserved: "ARCHIVE_BACKLOG_OBSERVED"
   of dfArchiveFailureObserved: "ARCHIVE_FAILURE_OBSERVED"
   of dfWalStoragePressure: "WAL_STORAGE_PRESSURE"
-  of dfMultipleRetentionCauses: "MULTIPLE_RETENTION_CAUSES"
+  of dfMultipleRetentionConditions: "MULTIPLE_RETENTION_CONDITIONS"
   of dfTelemetryIncomplete: "TELEMETRY_INCOMPLETE"
   of dfTelemetryIdentityConflict: "TELEMETRY_IDENTITY_CONFLICT"
 
@@ -354,15 +385,6 @@ proc `$`*(severity: FindingSeverity): string =
   of fsInformation: "information"
   of fsInvestigation: "investigation"
   of fsIncomplete: "incomplete"
-
-proc `$`*(backend: ArchiveBackend): string =
-  case backend
-  of abDisabled: "ARCHIVE_DISABLED"
-  of abNativeBarman: "NATIVE_BARMAN"
-  of abBarmanCloudPlugin: "BARMAN_CLOUD_PLUGIN"
-  of abOtherPlugin: "OTHER_PLUGIN"
-  of abConflicting: "CONFLICTING_CONFIGURATION"
-  of abUnknown: "UNKNOWN"
 
 proc hasFinding*(assessment: DiagnosticAssessment;
                  finding: DiagnosticFinding): bool =

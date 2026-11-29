@@ -20,6 +20,7 @@ import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/telemetry_assessment
 import ../support/harness
 import ../support/registry
@@ -92,18 +93,42 @@ proc runTelemetryQualification*(): int =
   harness.check("M123", "the inactive slot retaining WAL is reported",
     laggedAssessment.hasFinding(dfInactiveSlotRetainingWal))
 
-  # M124 a logical slot is not attributed to a CNPG replica.
+  # M124 a logical slot RETAINS WAL, and it is never attributed to a CNPG
+  # replica.
+  #
+  # The predecessor DISCARDED every logical slot, so the retention of a
+  # logical slot was never reported at all. The receipt even recorded the
+  # opposite of the requested correction. A logical slot retains WAL, and
+  # the retention must therefore be REPORTED, while the consumer must
+  # never be a CNPG standby: a logical slot belongs to a subscriber
+  # (B-R14).
   harness.setCase("telemetry-assessment")
   let (logicalOk, logical, logicalErr) = loadFixture("telemetry-logical-slot",
     clusterUid)
   harness.check("M124", "the logical slot fixture loads", logicalOk, logicalErr)
   let logicalAssessment = assessTelemetry(cluster, logical)
-  harness.check("M124", "the logical slot is not reported as a retention",
-    not logicalAssessment.hasFinding(dfSlotRetentionObserved),
-    "the logical slot was attributed to a replica")
-  harness.check("M124", "the logical slot is not an inactive retaining slot",
-    not logicalAssessment.hasFinding(dfInactiveSlotRetainingWal))
-  # The physical slot filter of the domain excludes the logical slot.
+  # The retention of the logical slot IS reported.
+  harness.check("M124", "the logical slot is reported as a retention",
+    logicalAssessment.hasFinding(dfSlotRetentionObserved),
+    "the logical slot retention was not reported")
+  # The inactive logical slot that retains WAL is reported as well.
+  harness.check("M124", "the inactive logical slot is reported",
+    logicalAssessment.hasFinding(dfInactiveSlotRetainingWal),
+    "the inactive logical slot was not reported")
+  # The finding NEVER attributes the retention to a CNPG standby.
+  var namedAStandby = false
+  var reported = false
+  for finding in logicalAssessment.findings:
+    if finding.finding != dfSlotRetentionObserved:
+      continue
+    reported = true
+    if finding.value.contains("consumed by elephant-"):
+      namedAStandby = true
+  harness.check("M124", "the logical slot retention names no standby",
+    reported and not namedAStandby,
+    "the logical slot retention was attributed to a standby")
+  # The physical slot filter of the domain excludes the logical slot: the
+  # logical slot is never a PHYSICAL slot of a replica.
   let physical = physicalSlots(logical)
   harness.check("M124", "the logical slot is not a physical slot",
     physical.len == 0, "the logical slot was counted as a physical slot")
@@ -135,7 +160,7 @@ proc runTelemetryQualification*(): int =
 
   # M127 simultaneous archive and replication problems.
   harness.check("M127", "the independent causes are reported",
-    laggedAssessment.hasFinding(dfMultipleRetentionCauses),
+    laggedAssessment.hasFinding(dfMultipleRetentionConditions),
     "the independent causes were not reported")
 
   # M128 an idle primary does not imply a failed archiving.

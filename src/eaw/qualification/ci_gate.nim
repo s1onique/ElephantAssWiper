@@ -20,6 +20,24 @@
 import std/[json, strutils]
 
 type
+  CiValidationMode* = enum
+    ## The authority of the platform of a validated receipt.
+    ##
+    ## The two modes answer DIFFERENT questions, and conflating them makes
+    ## the aggregate reconciliation impossible (B-R02):
+    ##
+    ##  * ``cvmLocal`` asks whether the receipt was produced ON THE HOST
+    ##    that validates it. The expected host and the actual host and the
+    ##    receipt host must agree.
+    ##  * ``cvmAggregate`` asks whether the receipt was produced BY THE
+    ##    EXPECTED PRODUCER. The host that validates the receipt is
+    ##    irrelevant: a Darwin receipt is valid on a Linux aggregate.
+    cvmLocal
+      ## The local qualification: the receipt must belong to this host.
+    cvmAggregate
+      ## The aggregate reconciliation: the receipt must belong to the
+      ## expected producer.
+
   CiPlatform* = object
     ## The platform that a qualification run was executed on.
     expectedOs*: string
@@ -71,6 +89,12 @@ type
     subjectManifestMissing*: seq[string]
       ## The tracked qualification inputs that the published subject
       ## manifest does not cover.
+    mode*: CiValidationMode
+      ## The validation mode of the gate.
+    expectedTestedHead*: string
+      ## The commit that the caller expects the receipt to have tested.
+    receiptTestedHead*: string
+      ## The commit that the receipt reports as tested.
 
   CiGateResult* = object
     ## The result of the gate evaluation.
@@ -121,12 +145,32 @@ proc evaluateCiGate*(input: CiGateInput): CiGateResult =
       "schema version '" & input.receiptSchema & "'"
 
   # The platform identity of the receipt. It must be present, and it must
-  # agree with the platform of the run.
+  # agree with the platform that PRODUCED it.
+  #
+  # The authority depends on the validation mode (B-R02). The local mode
+  # compares the receipt with the host that validates it. The aggregate
+  # mode compares the receipt with the EXPECTED PRODUCER, because the host
+  # that reconciles the receipts is a different host entirely.
   if input.receiptPlatform.len == 0:
     result.problems.add "the qualification receipt carries no platform identity"
-  elif input.receiptPlatform != input.platform.actualOs & "/" &
+  elif input.mode == cvmLocal:
+    if input.receiptPlatform != input.platform.actualOs & "/" &
        input.platform.actualArch:
-    result.problems.add "the platform of the receipt is not the platform of the run"
+      result.problems.add "the platform of the receipt is not the platform of the run"
+  else:
+    if input.receiptPlatform != input.platform.expectedOs & "/" &
+       input.platform.expectedArch:
+      result.problems.add "the platform of the receipt is not the expected " &
+        "producer platform"
+
+  # The tested commit. The receipt must have tested the commit that the
+  # caller expects. A receipt of another commit does not qualify this
+  # commit, even when its subject identity agrees (B-R16).
+  if input.expectedTestedHead.len > 0 and input.receiptTestedHead.len == 0:
+    result.problems.add "the qualification receipt carries no tested commit"
+  if input.expectedTestedHead.len > 0 and input.receiptTestedHead.len > 0 and
+     input.receiptTestedHead != input.expectedTestedHead:
+    result.problems.add "the receipt tested a different commit"
 
   # The subject identity. The EXPECTED subject must be present: a gate
   # that compares a receipt with ITSELF establishes nothing (M1-F10).

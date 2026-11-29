@@ -19,6 +19,7 @@ import std/[os, json, tables]
 import ../src/eaw/qualification/ci_gate
 import ../src/eaw/qualification/subject
 import ../src/eaw/qualification/platform
+import ../src/eaw/qualification/validation
 import ../tests/support/registry
 
 const
@@ -26,6 +27,18 @@ const
                        "qualification"]
     ## Every mandatory suite. A receipt that omits one of them does not
     ## qualify the whole qualification (M1-F19).
+
+proc isHexDigest(digest: string): bool =
+  ## True when the digest is a lowercase hexadecimal SHA-256 digest.
+  ##
+  ## A LENGTH check alone accepts 64 arbitrary characters, and a forged
+  ## digest must not satisfy the gate (B-R17).
+  if digest.len != 64:
+    return false
+  for ch in digest:
+    if not (ch in {'0' .. '9'} or ch in {'a' .. 'f'}):
+      return false
+  true
 
 proc repoRoot(): string =
   currentSourcePath().parentDir().parentDir()
@@ -38,6 +51,8 @@ proc main(): int =
   var expectedOs = ""
   var expectedArch = ""
   var expectedRegistry = ""
+  var expectedTestedHead = ""
+  var mode = cvmLocal
   var printSubject = false
   var printManifest = false
   var index = 0
@@ -72,6 +87,22 @@ proc main(): int =
       index += 1
       if index < args.len:
         expectedArch = args[index]
+    of "--mode":
+      index += 1
+      if index < args.len:
+        case args[index]
+        of "local": mode = cvmLocal
+        of "aggregate": mode = cvmAggregate
+        else:
+          echo "CI GATE: FAIL"
+          echo "  the validation mode must be 'local' or 'aggregate'"
+          return 1
+    of "--tested-head":
+      # The commit that the receipt is EXPECTED to have tested. The gate
+      # compares it with the commit that the receipt reports (B-R16).
+      index += 1
+      if index < args.len:
+        expectedTestedHead = args[index]
     else:
       discard
     index += 1
@@ -128,6 +159,8 @@ proc main(): int =
   let actualArch = observedArchitecture()
   input.platform = CiPlatform(expectedOs: expectedOs, expectedArch: expectedArch,
     actualOs: actualOs, actualArch: actualArch)
+  input.mode = mode
+  input.expectedTestedHead = expectedTestedHead
   input.receiptStatus = if receipt.hasKey("status"):
     receipt["status"].getStr else: ""
   input.mandatoryRequired = if receipt.hasKey("mandatory_witnesses_required"):
@@ -149,12 +182,29 @@ proc main(): int =
   input.receiptSubject = if receipt.hasKey("subject_sha256"):
     receipt["subject_sha256"].getStr else: ""
   input.expectedSubject = expectedSubject
+  if input.receiptSubject.len > 0 and not isHexDigest(input.receiptSubject):
+    # A subject identity of NON HEXADECIMAL characters is not an identity
+    # (B-R17).
+    input.mandatoryMissing.add("the receipt carries a malformed subject identity")
   input.receiptSchema = if receipt.hasKey("schema_version"):
     receipt["schema_version"].getStr else: ""
   input.registryIdentity = if receipt.hasKey("registry_sha256"):
     receipt["registry_sha256"].getStr else: ""
   input.expectedRegistry = if expectedRegistry.len > 0: expectedRegistry
                            else: registryDigest()
+
+  # The TESTED COMMIT and the GIT SUBJECT AUTHORITY. Both are facts that
+  # the receipt must carry, and both are compared with the expected
+  # values (B-R16, B-R17).
+  input.receiptTestedHead = if receipt.hasKey("tested_head"):
+    receipt["tested_head"].getStr else: ""
+  if receipt.hasKey("subject_authority"):
+    let authority = receipt["subject_authority"].getStr
+    if authority != "git":
+      input.mandatoryMissing.add(
+        "the receipt carries no Git subject authority")
+  else:
+    input.mandatoryMissing.add("the receipt carries no Git subject authority")
 
   # The PLATFORM of the receipt. The receipt reports the platform that it
   # actually ran on, and the gate requires that it agrees with the
@@ -181,9 +231,15 @@ proc main(): int =
     for suite in receipt["suites"].items:
       let name = if suite.hasKey("suite"): suite["suite"].getStr else: "unknown"
       reportedSuites.add name
-      let code = if suite.hasKey("exit_code"): suite["exit_code"].getInt else: 0
-      if code != 0:
-        input.suiteFailures.add(name)
+      if not suite.hasKey("exit_code"):
+        # A missing exit code is NOT a passing suite. The predecessor
+        # defaulted it to zero, so a suite that never reported its status
+        # satisfied the gate (B-R17).
+        input.suiteFailures.add(name & " (no exit status)")
+      else:
+        let code = suite["exit_code"].getInt
+        if code != 0:
+          input.suiteFailures.add(name)
       let records = if suite.hasKey("records"): suite["records"].getInt else: 0
       recordsBySuite[name] = records
   for name in MandatorySuites:
@@ -194,15 +250,34 @@ proc main(): int =
 
   # The EXECUTION RECORDS. The receipt must carry them, and the distinct
   # identities they carry must cover the mandatory obligations.
+  #
+  # The records are validated by the CANONICAL validator, and not by a
+  # second, weaker rule. The predecessor counted the WITNESS IDENTITIES
+  # of the records and never checked that the records actually PASSED, so
+  # a record with a failed status, a removed assertion identity, a wrong
+  # suite or a missing exit code still satisfied the gate (B-R17).
   var recordIdentities: seq[string] = @[]
+  var records: seq[JsonNode] = @[]
   if receipt.hasKey("execution_records") and
      receipt["execution_records"].kind == JArray:
     for record in receipt["execution_records"].items:
+      records.add record
       if record.kind != JObject or not record.hasKey("witness_id"):
         continue
       let id = record["witness_id"].getStr
       if id notin recordIdentities:
         recordIdentities.add id
+  # The canonical validator decides whether the records are VALID.
+  let recordValidation = validateRecords(records)
+  if not recordValidation.ok:
+    for problem in recordValidation.problems:
+      input.mandatoryMissing.add("the execution records: " & problem)
+  # The canonical placement validator decides whether every witness was
+  # emitted by its registered suite.
+  let placement = evaluateWitnessPlacement(records)
+  if not placement.ok:
+    for problem in placement.problems:
+      input.mandatoryMissing.add("the execution records: " & problem)
   for id in uniqueWitnessIds():
     if id notin recordIdentities:
       input.mandatoryMissing.add id
@@ -218,7 +293,10 @@ proc main(): int =
         input.missingExecutables.add "an executable without an identity"
         continue
       let digest = executable["sha256"].getStr
-      if digest.len != 64:
+      if digest.len != 64 or not isHexDigest(digest):
+        # A digest of 64 NON HEXADECIMAL characters is not a digest. The
+        # predecessor checked the LENGTH alone, so a forged digest
+        # satisfied the gate (B-R17).
         input.missingExecutables.add executable["binary"].getStr
         continue
       executableNames.add executable["binary"].getStr
@@ -228,6 +306,12 @@ proc main(): int =
 
   # The PUBLISHED subject manifest. The coverage of the subject must be
   # verifiable, not merely a cardinality (M1-F16, W6A).
+  #
+  # The published manifest is compared with the CANONICAL manifest of the
+  # checkout, entry by entry: the PATH, the MODE and the DIGEST of every
+  # published entry must agree with the canonical one. The predecessor
+  # reconciled the checkout with ITSELF, so a receipt that published an
+  # unrelated path satisfied the manifest check (B-R16).
   if receipt.hasKey("subject_manifest") and
      receipt["subject_manifest"].kind == JArray:
     var published: seq[string] = @[]
@@ -236,14 +320,44 @@ proc main(): int =
         continue
       published.add entry["path"].getStr
     input.subjectManifestEntries = published.len
-    # The manifest is reconciled against the Git index of the checkout, so
-    # that an omitted tracked input is detected even when the whole
-    # subject is wrong.
     let manifest = subjectManifest(root)
     if manifest.authority == saGit:
       let uncovered = reconcileSubjectPaths(root, manifest)
       for path in uncovered:
         input.subjectManifestMissing.add path
+      # The published entries are compared with the canonical entries.
+      var canonical = initTable[string, SubjectEntry]()
+      for entry in manifest.entries:
+        canonical[entry.path] = entry
+      var seenPaths: seq[string] = @[]
+      for entry in receipt["subject_manifest"].items:
+        if entry.kind != JObject or not entry.hasKey("path"):
+          input.subjectManifestMissing.add(
+            "a published manifest entry carries no path")
+          continue
+        let path = entry["path"].getStr
+        if path in seenPaths:
+          input.subjectManifestMissing.add(
+            "the published manifest duplicates the path '" & path & "'")
+          continue
+        seenPaths.add(path)
+        if path notin canonical:
+          input.subjectManifestMissing.add(
+            "the published manifest carries the untracked path '" & path & "'")
+          continue
+        let expected = canonical[path]
+        if not entry.hasKey("mode") or entry["mode"].getStr != expected.mode:
+          input.subjectManifestMissing.add(
+            "the published manifest carries the wrong mode for '" & path & "'")
+        if not entry.hasKey("digest") or
+           entry["digest"].getStr != expected.digest:
+          input.subjectManifestMissing.add(
+            "the published manifest carries the wrong digest for '" & path & "'")
+      # Every canonical entry must be published.
+      for path in canonical.keys:
+        if path notin seenPaths:
+          input.subjectManifestMissing.add(
+            "the published manifest omits the tracked input '" & path & "'")
     else:
       # The checkout carries no Git authority: the manifest cannot be
       # reconciled, and the gate says so rather than passing quietly.

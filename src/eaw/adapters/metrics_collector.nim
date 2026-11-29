@@ -83,23 +83,24 @@ proc applySenderDimensions*(samples: seq[MetricSample]; standby: string;
         "the flush distance is not a finite number", provenance)
   found
 
-proc managedSlotFlag*(slotName: string;
+proc managedSlotFlag*(slotName: string; slotPrefix: string;
                      provenance: TelemetryProvenance): ObservedFlag =
   ## Whether a slot is a MANAGED slot of the operator.
   ##
-  ## The operator manages its HA replication slots under a configurable
-  ## prefix, ``_cnpg_`` by default. A physical slot outside that prefix is
-  ## NOT a managed HA slot: it belongs to another mechanism, and EAW must
-  ## not attribute its retention to the operator (M1-F06).
+  ## The operator manages its HA replication slots under a CONFIGURABLE
+  ## prefix, ``_cnpg_`` by default. The prefix is an OBSERVED input: a
+  ## physical slot outside the observed prefix is NOT a managed HA slot,
+  ## it belongs to another mechanism, and EAW must not attribute its
+  ## retention to the operator (M1-F06, B-R14).
   ##
   ## The management status is a SEPARATE fact from the slot type. A
   ## physical slot can be managed, and a logical slot never is.
-  if slotName.startsWith(ManagedSlotPrefix):
+  if slotPrefix.len > 0 and slotName.startsWith(slotPrefix):
     knownFlag(true, provenance)
   else:
     knownFlag(false, provenance)
 
-proc slotConsumerName*(slotName: string): string =
+proc slotConsumerName*(slotName: string; slotPrefix: string): string =
   ## The instance name that the operator convention attributes a managed
   ## slot to.
   ##
@@ -110,66 +111,21 @@ proc slotConsumerName*(slotName: string): string =
   ## The result is EMPTY when the name does not follow the convention. An
   ## empty result means that the consumer is NOT established, and it never
   ## means that the consumer is the reporting instance (M1-F06).
-  if not slotName.startsWith(ManagedSlotPrefix):
+  if slotPrefix.len == 0 or not slotName.startsWith(slotPrefix):
     return ""
-  let suffix = slotName[ManagedSlotPrefix.len .. ^1]
+  let suffix = slotName[slotPrefix.len .. ^1]
   if suffix.len == 0:
     return ""
   # The convention replaces the underscore of the instance name with a
   # hyphen: the slot ``elephant_3`` belongs to the instance ``elephant-3``.
   suffix.replace("_", "-")
 
-proc resolveSlotConsumers*(collection: var TelemetryCollection) =
-  ## Resolves the CONSUMER of every managed slot of a collection.
-  ##
-  ## The slot OWNER is the instance that exposes the slot, and the slot
-  ## CONSUMER is the standby that uses it. The two are DIFFERENT facts, and
-  ## the predecessor attributed the slot to the instance that reported it
-  ## (M1-F06).
-  ##
-  ## The consumer is resolved by the operator naming convention AND by the
-  ## requirement that the consumer be a UNIQUE instance of the collection.
-  ## A slot whose consumer cannot be uniquely established keeps an UNKNOWN
-  ## consumer: the retention is then observed, but the consumer is not.
-  for index in 0 ..< collection.instances.len:
-    var inst = collection.instances[index]
-    for slotIndex in 0 ..< inst.slots.len:
-      var slot = inst.slots[slotIndex]
-      if slot.managed.state != esObserved or not slot.managed.value:
-        # An UNMANAGED slot has no established consumer. The retention is
-        # observed, the consumer is not (M1-F06, W4).
-        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
-          detail: "the slot is not a managed slot of the operator")
-        inst.slots[slotIndex] = slot
-        continue
-      let consumerName = slotConsumerName(slot.name)
-      if consumerName.len == 0:
-        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
-          detail: "the slot name does not follow the managed slot convention")
-        inst.slots[slotIndex] = slot
-        continue
-      var matches = 0
-      var consumerUid = ""
-      for candidate in collection.instances:
-        if candidate.instanceName == consumerName:
-          inc matches
-          consumerUid = candidate.podUid
-      if matches != 1 or consumerUid.len == 0:
-        # An AMBIGUOUS or UNRESOLVED consumer is not an established
-        # consumer.
-        slot.consumerPodUid = ObservedIdentity(state: esUnknown,
-          detail: "the consumer of the slot could not be uniquely established")
-        inst.slots[slotIndex] = slot
-        continue
-      slot.consumerPodUid = ObservedIdentity(state: esObserved,
-        podUid: consumerUid, instanceName: consumerName)
-      inst.slots[slotIndex] = slot
-    collection.instances[index] = inst
-
 proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
                       podUid: string; clusterUid: string;
                       observedAt: string; collectionId: string;
-                      source: string): InstanceTelemetry =
+                      source: string;
+                      slotPrefix: string = ManagedSlotPrefix):
+                      InstanceTelemetry =
   ## Maps one parsed exposition onto the typed telemetry of one instance.
   ##
   ## The provenance of every observation is the SAME: the instance that
@@ -192,6 +148,7 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
   var inst: InstanceTelemetry
   inst.instanceName = instanceName
   inst.podUid = podUid
+  inst.provenanceSource = source
 
   # The availability.
   let up = sampleValue(samples, MetricUp, @[])
@@ -480,9 +437,10 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
           provenance: provenance)
     # The MANAGED status of the slot. The operator manages its HA slots
     # under a configurable prefix, ``_cnpg_`` by default. A physical slot
-    # outside that prefix is NOT a managed HA slot, and the management
-    # status is therefore a separate fact from the slot type (M1-F06).
-    slot.managed = managedSlotFlag(slotName, provenance)
+    # outside the OBSERVED prefix is NOT a managed HA slot, and the
+    # management status is therefore a separate fact from the slot type
+    # (M1-F06, B-R14).
+    slot.managed = managedSlotFlag(slotName, slotPrefix, provenance)
     # The CONSUMER of the slot. The consumer is NOT the instance that
     # exposes the slot: a slot that lives on a standby is not thereby
     # consumed by it. The consumer is established by the operator

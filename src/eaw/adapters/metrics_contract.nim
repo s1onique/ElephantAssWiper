@@ -268,6 +268,15 @@ proc bytesFrom*(sample: Option[MetricSample]; provenance: TelemetryProvenance;
   ##
   ## A negative value is not a byte count, and it is INVALID rather than
   ## clamped: a clamped value would be a different fact (W4).
+  ##
+  ## A FRACTIONAL value is not a byte count either. Prometheus carries
+  ## every sample as a floating point number, so a truncated conversion
+  ## would silently invent a byte count that the exporter never reported
+  ## (B-R15).
+  ##
+  ## A value that does not fit into an unsigned 64-bit integer is
+  ## OUT OF RANGE. It is rejected before the conversion, never truncated
+  ## (B-R15).
   if sample.isNone:
     return missingBytes(missingDetail, provenance)
   let found = sample.get()
@@ -277,6 +286,14 @@ proc bytesFrom*(sample: Option[MetricSample]; provenance: TelemetryProvenance;
     return invalidBytes("the metric value is not a number", provenance)
   if found.value < 0:
     return invalidBytes("the metric value is negative", provenance)
+  if found.value != floor(found.value):
+    return invalidBytes("the byte count is not a whole number", provenance)
+  # The largest byte count that fits into an unsigned 64-bit integer.
+  # The bound is checked BEFORE the conversion, so a value that is out of
+  # range is never truncated into a plausible byte count (B-R15).
+  if found.value > 1.8446744073709552e19:
+    return invalidBytes("the byte count does not fit into an unsigned 64-bit " &
+      "integer", provenance)
   knownBytes(uint64(found.value), provenance)
 
 proc countFrom*(sample: Option[MetricSample]; provenance: TelemetryProvenance;

@@ -37,7 +37,19 @@ proc nowTimestamp*(): string =
   ## The domain never reads a clock. The timestamp is captured here, at the
   ## boundary of the observation, so that a live observation always carries
   ## its acquisition time (C22).
-  utc(now()).format("yyyy-MM-dd'T'HH:mm:ss'Z'")
+  ##
+  ## The timestamp carries the FRACTIONAL SECOND part, because the
+  ## Kubernetes timestamps do, and the Lease evaluation must interpret the
+  ## two in the same way (B-R09).
+  utc(now()).format("yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'")
+
+proc nowTimestampUnix*(): int64 =
+  ## The current UTC time as UNIX seconds.
+  ##
+  ## The value is the SAME moment that ``nowTimestamp`` reports. The Lease
+  ## freshness is evaluated against the observation time, so the live path
+  ## must pass it into the normalization (B-R09).
+  utc(now()).toTime.toUnix
 
 proc collectLive*(request: InspectRequest):
                 (bool, ClusterCollection, string, ExitCode) =
@@ -123,7 +135,11 @@ proc collectLive*(request: InspectRequest):
   var target: ObservationTarget
   target.namespace = request.namespace
   target.allNamespaces = request.allNamespaces
-  let normalized = normalizeObservation(resources, target)
+  # The observation time is passed into the normalization, so that the
+  # Lease freshness is EVALUATED against the moment of the observation.
+  # The predecessor omitted it, so a live observation never established
+  # the freshness of its Lease (B-R09).
+  let normalized = normalizeObservation(resources, target, nowTimestampUnix())
   for cluster in normalized:
     var observed = cluster
     observed.collections = collections

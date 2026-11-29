@@ -16,7 +16,10 @@ import std/[os, json]
 
 import ./metrics_parser
 import ./metrics_collector
+import ./metrics_contract
+import ./telemetry_finalize
 import ../domain/telemetry
+import ../domain/archive_backend
 
 type
   FixtureError* = object
@@ -79,54 +82,6 @@ proc loadInstanceFixture*(path: string; instanceName: string;
     observedAt, collectionId, source)
   (inst, parsed.samples, "")
 
-proc applySenderDimensions*(samples: seq[MetricSample];
-                            collection: var TelemetryCollection) =
-  ## Attributes the sender dimensions of the PRIMARY to their standbys.
-  ##
-  ## The ``pg_stat_replication`` query is executed on the primary only, and
-  ## the ``application_name`` label of a row names the STANDBY that the row
-  ## describes. The sender dimensions therefore belong to that standby, and
-  ## never to the primary that reported them (W4).
-  ##
-  ## A standby whose sender dimensions were not reported keeps its MISSING
-  ## state. An absent sender series is never an observed zero (W3).
-  for index in 0 ..< collection.instances.len:
-    let inst = collection.instances[index]
-    var provenance: TelemetryProvenance
-    provenance.clusterUid = collection.clusterUid
-    provenance.podUid = inst.podUid
-    provenance.instanceName = inst.instanceName
-    provenance.source = "fixture"
-    provenance.observedAt = collection.observedAt
-    provenance.collectionId = collection.collectionId
-    discard applySenderDimensions(samples, inst.instanceName,
-      collection.instances[index], provenance)
-
-proc parseArchiveBackend*(name: string): (ArchiveBackend, string) =
-  ## Maps the archive backend name of a manifest onto the typed backend.
-  ##
-  ## The manifest names the backend that the CLUSTER CONFIGURATION declares.
-  ## The mapping is EXPLICIT: an unrecognised name is UNKNOWN, never a
-  ## default, because an unknown backend carries no authority (M1-F08).
-  ##
-  ## The result is (backend, detail). The detail explains a backend that
-  ## could not be established.
-  case name
-  of "ARCHIVE_DISABLED":
-    (abDisabled, "the cluster configures no archive backend")
-  of "NATIVE_BARMAN":
-    (abNativeBarman, "the in-core Barman Cloud backend is configured")
-  of "BARMAN_CLOUD_PLUGIN":
-    (abBarmanCloudPlugin, "the Barman Cloud CNPG-I plugin is configured")
-  of "OTHER_PLUGIN":
-    (abOtherPlugin, "another archive plugin is configured")
-  of "CONFLICTING_CONFIGURATION":
-    (abConflicting, "more than one archive backend is configured")
-  of "":
-    (abUnknown, "the fixture does not configure an archive backend")
-  else:
-    (abUnknown, "the archive backend '" & name & "' is not recognised")
-
 proc loadTelemetryFixture*(directory: string; clusterUid: string;
                             observedAt: string; collectionId: string):
                            (bool, TelemetryCollection, string) =
@@ -174,9 +129,19 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
   # which backend produced which metric (M1-F08).
   let backendName = if manifest.hasKey("archiveBackend"):
     manifest["archiveBackend"].getStr else: ""
-  let (backend, backendDetail) = parseArchiveBackend(backendName)
+  let (backend, backendDetail) = parseArchiveBackendName(backendName)
   collection.archiveBackend = backend
   collection.archiveBackendDetail = backendDetail
+
+  # The OBSERVED cluster configuration of the fixture. The manifest may
+  # declare the operator managed slot prefix; without a declaration the
+  # default prefix applies (B-R14).
+  var configuration: ClusterConfiguration
+  configuration.observed = true
+  configuration.archiveBackendName = backendName
+  configuration.managedSlotPrefix = if manifest.hasKey("managedSlotPrefix"):
+    manifest["managedSlotPrefix"].getStr else: ManagedSlotPrefix
+  configuration.detail = backendDetail
 
   for item in manifest["instances"].items:
     if item.kind != JObject:
@@ -199,11 +164,8 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
       primarySamples = samples
     if detail.len > 0:
       collection.collectionErrors.add(detail)
-  # The sender dimensions are attributed after every instance was loaded,
-  # because a standby may be listed before the primary.
-  applySenderDimensions(primarySamples, collection)
-  # The slot consumers are resolved after every instance was loaded, for
-  # the same reason: the consumer of a managed slot is another instance
-  # of the collection (M1-F06).
-  resolveSlotConsumers(collection)
+  # The collection is finalized by the SHARED finalization, exactly like the
+  # operational HTTP path. The two paths therefore differ only in their
+  # provenance, and the qualification of one qualifies the other (B-R08).
+  finalizeCollection(collection, primarySamples, configuration)
   (true, collection, "")

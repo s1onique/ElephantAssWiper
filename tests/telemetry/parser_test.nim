@@ -11,6 +11,7 @@ import ../../src/eaw/adapters/metrics_collector
 import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/archive_backend
 import ../support/harness
 import ../support/registry
 

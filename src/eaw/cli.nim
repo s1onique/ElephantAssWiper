@@ -22,6 +22,22 @@ import ./engine/inspect
 import ./adapters/fixtures
 import ./adapters/metrics_fixture
 import ./adapters/metrics_http
+import ./adapters/endpoint_binding
+import ./adapters/telemetry_finalize
+
+proc observedClusterConfiguration*(cluster: ClusterObservation):
+                                   ClusterConfiguration =
+  ## The observed configuration of a cluster, in the form that the
+  ## acquisition consumes.
+  ##
+  ## The archive backend and the managed slot prefix are derived from the
+  ## OBSERVED specification. A cluster whose configuration was not observed
+  ## yields an UNKNOWN backend, and an unknown backend carries no
+  ## authority (B-R11, B-R14).
+  result.archiveBackendName = cluster.configuration.archiveBackendName
+  result.managedSlotPrefix = cluster.configuration.managedSlotPrefix
+  result.observed = cluster.configuration.observed
+  result.detail = cluster.configuration.detail
 
 type
   OutputFormat* = enum
@@ -239,7 +255,8 @@ proc runInspect*(parsed: ParsedArgs): int =
   # the SAME production collector and the SAME production assessment as
   # the offline fixture path (M1-F03, W2).
   if parsed.metricsConfigPath.len > 0:
-    let (configs, configProblems) = metricsEndpointConfig(parsed.metricsConfigPath)
+    let (declarations, configProblems) =
+      metricsEndpointDeclarations(parsed.metricsConfigPath)
     for problem in configProblems:
       stderr.writeLine("eaw: " & problem)
       telemetryProblems.add problem
@@ -251,42 +268,23 @@ proc runInspect*(parsed: ParsedArgs): int =
          cluster.identity.name != parsed.clusterName:
         continue
       # Every endpoint is bound to an OBSERVED instance of the topology.
-      # An endpoint that cannot be bound is not acquired: an unbound
-      # endpoint cannot establish which instance its exposition describes
-      # (W3).
-      var bindings: seq[EndpointBinding] = @[]
-      for config in configs:
-        var bound = false
-        for observed in cluster.instances:
-          if observed.identity.podRef.name.len == 0:
-            continue
-          # The endpoint URL carries the instance name in its host part,
-          # and the configuration binds it explicitly.
-          let instanceName = if config.url.contains("://"):
-            let afterScheme = config.url.split("://", maxsplit = 1)[1]
-            let host = afterScheme.split("/", maxsplit = 1)[0]
-            let hostWithoutPort = host.split(":", maxsplit = 1)[0]
-            hostWithoutPort
-          else: ""
-          if instanceName == observed.identity.instanceName:
-            bindings.add(EndpointBinding(config: config,
-              instanceName: observed.identity.instanceName,
-              podUid: observed.identity.podRef.uid))
-            bound = true
-            break
-        if not bound:
-          let problem = "the metrics endpoint " & sanitizedUrl(config.url) &
-            " does not belong to an observed instance"
-          stderr.writeLine("eaw: " & problem)
-          telemetryProblems.add problem
+      # The binding is STRUCTURED: the declaration names the instance, and
+      # the binding establishes the Pod identity against the observed
+      # topology. An endpoint that cannot be verified produces provisional
+      # evidence only (B-R06, B-R07).
+      let (bindings, bindingProblems) = bindEndpoints(declarations, cluster)
+      for problem in bindingProblems:
+        stderr.writeLine("eaw: " & problem)
+        telemetryProblems.add problem
       if bindings.len == 0:
-        let problem = "no metrics endpoint belongs to an observed instance"
+        let problem = "no metrics endpoint is bound to an observed instance"
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem
         continue
       let (telemetry, problems) = acquireTelemetryOverHttp(bindings,
         cluster.identity.clusterUid, collection.observedAt,
-        "collection-" & cluster.identity.clusterUid)
+        "collection-" & cluster.identity.clusterUid,
+        observedClusterConfiguration(cluster))
       for problem in problems:
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem

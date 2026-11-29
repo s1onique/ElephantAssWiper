@@ -16,6 +16,7 @@
 import std/options
 
 import ./observation
+import ./archive_backend
 
 type
   TelemetryProvenance* = object
@@ -189,6 +190,13 @@ type
     instanceName*: string
     podUid*: string
       ## The Pod UID at the time of the collection.
+    provenanceSource*: string
+      ## The sanitized description of the acquisition path that produced
+      ## this instance, e.g. ``"fixture"`` or ``"http"``.
+      ##
+      ## The provenance of an observation names the instance that REPORTED
+      ## it. The source is therefore preserved when the sender dimensions
+      ## of a primary are attached to a standby (W4, B-R08).
     available*: ObservedFlag
       ## Whether the exporter answered.
     inRecovery*: ObservedFlag
@@ -238,21 +246,6 @@ type
       ## the scrape that retrieved it (M1-F07).
     collectionError*: ObservedFlag
       ## Whether the last collection of the exporter ended with an error.
-
-  ArchiveBackend* = enum
-    ## The archive backend of a Cluster, as observed in its configuration.
-    abDisabled
-      ## No archive configuration at all.
-    abNativeBarman
-      ## The in-core Barman Cloud backend.
-    abBarmanCloudPlugin
-      ## The Barman Cloud CNPG-I plugin.
-    abOtherPlugin
-      ## Another archive plugin.
-    abConflicting
-      ## More than one archive backend is configured.
-    abUnknown
-      ## The configuration could not be read.
 
   TelemetryCollection* = object
     ## The telemetry of ONE collection round.
@@ -346,6 +339,32 @@ proc missingFlag*(detail: string; provenance: TelemetryProvenance): ObservedFlag
 proc unavailableFlag*(detail: string; provenance: TelemetryProvenance): ObservedFlag =
   ## A boolean that could not be collected.
   ObservedFlag(state: esUnavailable, detail: detail, provenance: provenance)
+
+proc parseArchiveBackendName*(name: string): (ArchiveBackend, string) =
+  ## Maps the name of an archive backend onto the typed backend.
+  ##
+  ## The mapping is EXPLICIT: an unrecognised name is UNKNOWN, never a
+  ## default, because an unknown backend carries no authority (M1-F08).
+  ##
+  ## The function lives in the DOMAIN, so that the fixture path and the
+  ## operational path derive the backend from the OBSERVED configuration
+  ## through ONE rule, and never through two divergent implementations
+  ## (B-R11).
+  case name
+  of "ARCHIVE_DISABLED":
+    (abDisabled, "the cluster configures no archive backend")
+  of "NATIVE_BARMAN":
+    (abNativeBarman, "the in-core Barman Cloud backend is configured")
+  of "BARMAN_CLOUD_PLUGIN":
+    (abBarmanCloudPlugin, "the Barman Cloud CNPG-I plugin is configured")
+  of "OTHER_PLUGIN":
+    (abOtherPlugin, "another archive plugin is configured")
+  of "CONFLICTING_CONFIGURATION":
+    (abConflicting, "more than one archive backend is configured")
+  of "":
+    (abUnknown, "the cluster configuration does not declare an archive backend")
+  else:
+    (abUnknown, "the archive backend '" & name & "' is not recognised")
 
 proc findInstanceTelemetry*(collection: TelemetryCollection;
                             name: string): Option[InstanceTelemetry] =

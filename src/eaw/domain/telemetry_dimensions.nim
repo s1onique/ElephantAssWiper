@@ -36,6 +36,40 @@ type
       ## Whether the instance reported a replication lag above the
       ## threshold.
 
+proc slotFindingsOf*(inst: InstanceTelemetry): int =
+  ## The number of slot retention findings of ONE instance.
+  ##
+  ## The count is PER INSTANCE. The cluster global counter must never
+  ## decide the condition of one instance: the predecessor consulted the
+  ## global counters inside the per instance loop, so the retention of one
+  ## instance could mask or manufacture the condition of another
+  ## (B-R13).
+  var count = 0
+  for slot in inst.slots:
+    if slot.retentionDistance.state != esObserved:
+      continue
+    if slot.retentionDistance.value <= 0:
+      continue
+    inc count
+  count
+
+proc replicationFindingsOf*(inst: InstanceTelemetry): int =
+  ## The number of replication findings of ONE instance.
+  ##
+  ## The count is PER INSTANCE, for the same reason as the slot count
+  ## (B-R13).
+  var count = 0
+  if inst.replayLag.state == esObserved and
+     inst.replayLag.value > 0:
+    inc count
+  if inst.flushLag.state == esObserved and
+     inst.flushLag.value > 0:
+    inc count
+  if inst.replayLagBytes.state == esObserved and
+     inst.replayLagBytes.value > 0:
+    inc count
+  count
+
 proc assessInstanceDimensions*(inst: InstanceTelemetry;
                                policy: DiagnosticPolicy): DimensionAssessment =
   ## Assesses the dimensions of one observed instance.
@@ -81,6 +115,12 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
         detail: "the replica reported a flush lag above the threshold",
         value: $inst.flushLag.value & " s"))
       inc result.replicationFindings
+      # The instance is LAGGING. The predecessor entered the instance into
+      # the lagging set ONLY when the replay TIME exceeded its threshold,
+      # so a replica that lagged in FLUSH TIME or in BYTE DISTANCE alone
+      # never entered the set, and the slot that retained its own WAL was
+      # then counted as an independent condition (B-R13).
+      result.lagging = true
     # The OUTSTANDING WAL DISTANCE is a DIFFERENT fact from the lag time.
     # The lag time describes a recent processing latency; it does not
     # predict the catch-up time. The distance is the outstanding WAL
@@ -94,6 +134,9 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
         detail: "the replica reported an outstanding WAL distance above the threshold",
         value: formatBytes(inst.replayLagBytes.value)))
       inc result.replicationFindings
+      # The instance is LAGGING, for the same reason as the flush lag
+      # (B-R13).
+      result.lagging = true
     # The WAL receiver state is REQUIRED for a standby. An absent
     # receiver state is a gap in the replication evidence (M1-F07).
     if inst.walReceiverUp.state != esObserved:
@@ -119,8 +162,11 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
   # an UNATTRIBUTED slot is reported as a retention whose consumer is
   # unknown (M1-F06, W4).
   for slot in inst.slots:
-    if slot.slotType != "physical":
-      continue
+    # A LOGICAL slot retains WAL as well. The predecessor discarded every
+    # logical slot, so the retention of a logical slot was never reported
+    # at all (B-R14). The logical slot is reported as a retention, and it
+    # is NEVER attributed to a CNPG standby: a logical slot belongs to a
+    # subscriber, not to a replica.
     if slot.retentionDistance.state == esObserved and
        slot.retentionDistance.value > 0:
       # The threshold is APPLIED. A slot that retains less than the
@@ -129,7 +175,10 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
       let aboveThreshold = slot.retentionDistance.value >
         policy.slotRetentionBytes
       let severity = if aboveThreshold: fsInvestigation else: fsInformation
-      let consumer = if slot.consumerPodUid.state == esObserved:
+      # A LOGICAL slot has no CNPG standby consumer, and the report
+      # therefore never names one (B-R14).
+      let consumer = if slot.slotType == "physical" and
+         slot.consumerPodUid.state == esObserved:
         slot.consumerPodUid.instanceName else: "unknown"
       result.findings.add(DiagnosticDetail(
         finding: dfSlotRetentionObserved,
@@ -195,7 +244,11 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
       instance: inst.instanceName,
       detail: "the archiver recorded failed attempts in the current statistics epoch",
       value: $inst.failedArchiveCount.value & " attempts"))
-    inc result.slotFindings
+    # The counter is the ARCHIVE counter. The predecessor incremented the
+    # SLOT counter here, so an archival failure was counted as a
+    # replication slot retention, and the assessment could report two
+    # independent retention mechanisms where only one existed (B-R13).
+    inc result.archiveFindings
   elif inst.failedArchiveCount.state != esObserved:
     result.archiveComplete = false
   # The time since the last FAILED archival is the CURRENT evidence.
@@ -230,6 +283,12 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
       value: formatBytes(inst.walStorage.segmentBytesTotal.value) & " of " &
         formatBytes(inst.walStorage.volumeCapacityBytes.value)))
   elif inst.walStorage.share.state != esObserved:
+    # The storage evidence is INCOMPLETE. A missing operand means that
+    # the storage could not be established, and the predecessor reported
+    # the gap as a finding while leaving the completeness flag set, so
+    # the assessment could report missing storage evidence and healthy
+    # storage at the same time (B-R12).
+    result.storageComplete = false
     result.findings.add(DiagnosticDetail(
       finding: dfTelemetryIncomplete,
       severity: fsIncomplete,

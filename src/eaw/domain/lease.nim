@@ -30,21 +30,46 @@ proc parseRfc3339(text: string): (bool, DateTime) =
   ##
   ## The result is (ok, instant). A timestamp that cannot be parsed is
   ## malformed evidence, never a fresh reading (B05).
+  ##
+  ## The Kubernetes timestamps carry a FRACTIONAL SECOND part and a ``Z``
+  ## suffix, e.g. ``2026-01-01T00:00:00.123456Z``. The predecessor tried
+  ## only the two WHOLE SECOND formats, so every fractional timestamp was
+  ## reported as MALFORMED, and a Lease with a fractional renew time was
+  ## therefore never fresh (B-R09).
   let trimmed = text.strip()
   if trimmed.len == 0:
     return (false, default(DateTime))
-  # The Kubernetes timestamps carry a fractional part and a ``Z`` suffix.
-  # The general parser of the standard library accepts both.
-  try:
-    let parsed = parse(trimmed, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc())
-    return (true, parsed)
-  except ValueError:
-    discard
-  try:
-    let parsed = parse(trimmed, "yyyy-MM-dd'T'HH:mm:ss", utc())
-    return (true, parsed)
-  except ValueError:
-    discard
+  # The formats are tried in the order of their specificity. The
+  # fractional format is tried FIRST, because the whole second format
+  # does not accept a fractional part at all.
+  for format in ["yyyy-MM-dd'T'HH:mm:ss'Z'",
+                 "yyyy-MM-dd'T'HH:mm:sszzz'Z'",
+                 "yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'",
+                 "yyyy-MM-dd'T'HH:mm:ss'.'ffffff'Z'",
+                 "yyyy-MM-dd'T'HH:mm:ss",
+                 "yyyy-MM-dd'T'HH:mm:sszzz"]:
+    try:
+      let parsed = parse(trimmed, format, utc())
+      return (true, parsed)
+    except ValueError:
+      discard
+  # The fractional part is parsed explicitly as a LAST resort. The number
+  # of fractional digits is arbitrary in RFC3339, and the standard
+  # library accepts a fixed set of formats only.
+  let fraction = trimmed.find('.')
+  if fraction >= 0:
+    var digits = 0
+    var index = fraction + 1
+    while index < trimmed.len and trimmed[index].isDigit:
+      inc digits
+      inc index
+    if digits > 0 and index < trimmed.len and trimmed[index] == 'Z':
+      let whole = trimmed[0 ..< fraction] & "Z"
+      try:
+        let parsed = parse(whole, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc())
+        return (true, parsed)
+      except ValueError:
+        discard
   (false, default(DateTime))
 
 proc evaluateLeaseFreshness*(renewTime: string; durationSeconds: int;

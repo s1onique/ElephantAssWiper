@@ -13,9 +13,11 @@ import std/[os, strutils, math]
 import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
 import ../../src/eaw/adapters/metrics_contract
+import ../../src/eaw/adapters/telemetry_finalize
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/telemetry_assessment
 import ../support/harness
 import ../support/registry
@@ -246,7 +248,9 @@ proc runContractWitnesses*(harness: Harness) =
   standby.instanceName = "elephant-3"
   standby.podUid = "uid-pod-elephant-3"
   slotCollection.instances = @[primary, standby]
-  resolveSlotConsumers(slotCollection)
+  # The consumer resolution is the SHARED one, and it takes the OBSERVED
+  # managed slot prefix (B-R14).
+  resolveSlotConsumers(slotCollection, ManagedSlotPrefix)
   var ownerFound = false
   var consumerUid = ""
   var consumerName = ""

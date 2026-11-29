@@ -353,15 +353,15 @@ proc instanceObservationFrom*(node: JsonNode,
   inst.identity.ownerKind = ownerKind
   inst.identity.ownerName = ownerName
   if ownerUid.len == 0:
-    inst.ownedByCluster = Evidence(state: esMissing,
+    inst.ownedByCluster = ObservedBool(state: esMissing,
       detail: "pod has no controlling owner reference")
   elif clusterUid.len == 0:
-    inst.ownedByCluster = Evidence(state: esUnavailable,
+    inst.ownedByCluster = ObservedBool(state: esUnavailable,
       detail: "cluster identity is unknown")
   elif ownerUid == clusterUid:
-    inst.ownedByCluster = Evidence(state: esObserved)
+    inst.ownedByCluster = ObservedBool(state: esObserved, value: true)
   else:
-    inst.ownedByCluster = Evidence(state: esConflicting,
+    inst.ownedByCluster = ObservedBool(state: esConflicting,
       detail: "pod owner reference does not match the observed cluster")
 
   inst.fenced = ObservedBool(state: esObserved, value: false)

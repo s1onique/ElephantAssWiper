@@ -19,8 +19,10 @@ import ../../src/eaw/adapters/metrics_parser
 import ../../src/eaw/adapters/metrics_collector
 import ../../src/eaw/adapters/metrics_contract
 import ../../src/eaw/adapters/metrics_http
+import ../../src/eaw/adapters/telemetry_finalize
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry
+import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/telemetry_assessment
 import ../support/harness
@@ -272,8 +274,17 @@ proc runAcquisitionWitnesses*(harness: Harness) =
       verifyTls: true)
     binding.instanceName = "elephant-2"
     binding.podUid = "uid-pod-elephant-2"
+    # The observed cluster configuration. The HTTP path consumes the SAME
+    # configuration as the fixture path, so the archive backend and the
+    # managed slot prefix are derived from the OBSERVED specification
+    # (B-R08, B-R11).
+    var configuration: ClusterConfiguration
+    configuration.observed = true
+    configuration.archiveBackendName = "NATIVE_BARMAN"
+    configuration.managedSlotPrefix = ManagedSlotPrefix
+    configuration.detail = "the archive backend was observed"
     let (collection, problems) = acquireTelemetryOverHttp(@[binding],
-      "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-http")
+      "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-http", configuration)
     harness.check("M144", "the HTTP acquisition reports no problem",
       problems.len == 0, "the acquisition reported a problem")
     harness.check("M144", "the HTTP acquisition produces an instance",
@@ -305,7 +316,8 @@ proc runAcquisitionWitnesses*(harness: Harness) =
     deadBinding.instanceName = "elephant-1"
     deadBinding.podUid = "uid-pod-elephant-1"
     let (deadCollection, deadProblems) = acquireTelemetryOverHttp(
-      @[deadBinding], "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-dead")
+      @[deadBinding], "uid-cluster-elephant", "2026-01-01T00:00:00Z", "c-dead",
+      configuration)
     harness.check("M144", "an unreachable endpoint is reported",
       deadProblems.len > 0, "the unreachable endpoint was not reported")
     harness.check("M144", "an unreachable endpoint is not an empty exposition",
@@ -326,6 +338,8 @@ proc runAcquisitionWitnesses*(harness: Harness) =
   let insecure = acquireMetrics(HttpConfig(
     url: "https://127.0.0.1:9187/metrics", connectTimeoutMs: 500,
     requestTimeoutMs: 1000, maxBodyBytes: 4096, verifyTls: false))
+  # The TLS refusal is a DISTINCT outcome: an unverified HTTPS endpoint
+  # is not merely unavailable, it is REJECTED by the verification (B-R05).
   harness.check("M139", "an unverified HTTPS endpoint is refused",
-    insecure.outcome == hoUnavailable,
+    insecure.outcome == hoTlsRejected,
     "got " & $insecure.outcome)

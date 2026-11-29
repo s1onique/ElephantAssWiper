@@ -43,8 +43,15 @@ type
       ## Valid archival failure evidence.
     dfWalStoragePressure
       ## The observed occupancy against the configured policy.
-    dfMultipleRetentionCauses
-      ## Independent evidence of more than one condition.
+    dfMultipleRetentionConditions
+      ## Independent evidence of more than one RETENTION CONDITION.
+      ##
+      ## The finding reports CONDITIONS and not CAUSES. The collected
+      ## evidence establishes that more than one retention condition
+      ## holds, and it does not establish which condition CAUSED the WAL
+      ## accumulation. The predecessor named the finding
+      ## ``MULTIPLE_RETENTION_CAUSES`` and therefore claimed a causality
+      ## that the evidence does not carry (B-R13).
     dfTelemetryIncomplete
       ## A required observation is unavailable or unsupported.
     dfTelemetryIdentityConflict

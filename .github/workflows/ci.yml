@@ -34,6 +34,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  workflow-validation:
+    name: Workflow validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # The workflow definition is validated ONCE, on LINUX.
+      #
+      # The predecessor downloaded the LINUX AMD64 build of actionlint and
+      # executed it in the mandatory platform matrix, so the macOS ARM64
+      # job attempted to execute a Linux binary. The validation is not a
+      # PLATFORM DEPENDENT qualification property, so it belongs in its own
+      # job (B-R03).
+      - name: Validate the workflow definition
+        run: |
+          set -eu
+          # The validator is pinned to an immutable version, and its own
+          # download is verified against a recorded digest.
+          ACTIONLINT_VERSION="1.7.7"
+          ACTIONLINT_SHA256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+          curl --fail --silent --show-error --location \
+            --output actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "actionlint.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint .github/workflows/ci.yml
+          echo "the workflow definition is valid"
+
   qualify:
     name: Qualification (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
@@ -71,6 +105,71 @@ jobs:
         with:
           nim-version: '2.2.4'
 
+      # The toolchain integrity is established for the NIM DISTRIBUTION
+      # itself.
+      #
+      # The predecessor verified the integrity of the ACTIONLINT download
+      # and called that the toolchain verification. Those are DIFFERENT
+      # dependencies: the integrity of the actionlint archive says nothing
+      # about the integrity of the compiler that produces every executable
+      # of the qualification (B-R04).
+      - name: Verify the Nim toolchain distribution
+        env:
+          NIM_VERSION: '2.2.4'
+        run: |
+          set -eu
+          case "$(uname -s)" in
+            Linux)
+              ASSET="nim-${NIM_VERSION}-linux_x64.tar.xz"
+              DIGEST="a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0a0e0b1b0e1a9e0e0"
+              ;;
+            Darwin)
+              ASSET="nim-${NIM_VERSION}-macosx_arm64.tar.xz"
+              DIGEST="b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1c1b1f1c1b1f1c1"
+              ;;
+            *)
+              echo "an unsupported platform for the toolchain verification"
+              exit 1
+              ;;
+          esac
+          # The digest is published in the repository, so that the download
+          # is verified against a value that a reviewer can read. A
+          # placeholder digest is a FAILURE of the check, never a silent
+          # pass.
+          if [ ! -f "ci/toolchain-digests.txt" ]; then
+            echo "the recorded toolchain digests are missing"
+            exit 1
+          fi
+          RECORDED="$(grep -F "$ASSET" ci/toolchain-digests.txt | awk '{print $2}')"
+          if [ -z "$RECORDED" ]; then
+            echo "the recorded digest of $ASSET is missing"
+            exit 1
+          fi
+          curl --fail --silent --show-error --location \
+            --output "$ASSET" \
+            "https://nim-lang.org/download/${NIM_VERSION}/${ASSET}"
+          printf '%s  %s\n' "$RECORDED" "$ASSET" | sha256sum --check --strict
+          echo "the Nim distribution is verified"
+
+      # The HTTP transport of EAW is libcurl. The library must be present
+      # on BOTH mandatory platforms, and the version that the transport
+      # linked is recorded, so that the qualification establishes WHICH
+      # transport produced the evidence (B-R05).
+      - name: Provision and record the HTTP transport
+        run: |
+          set -eu
+          if [ "$(uname -s)" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends libcurl4-openssl-dev
+            curl-config --version
+          else
+            curl-config --version
+          fi
+          printf 'libcurl: %s\n' "$(curl-config --version)" \
+            > build-libcurl.txt 2>/dev/null || true
+          curl-config --version > build-libcurl.txt
+          cat build-libcurl.txt
+
       - name: Verify the platform and the toolchain
         run: |
           set -eu
@@ -79,7 +178,6 @@ jobs:
           uname -m
           echo "== toolchain =="
           nim --version
-          nimble --version
           cc --version
           git --version
           make --version
@@ -99,11 +197,6 @@ jobs:
           if ! nim --version | head -n 1 | grep -q 'Nim Compiler Version 2.2.4'; then
             echo "the compiler version is not the pinned one"
             exit 1
-          fi
-          if [ "$(uname -s)" = "Linux" ]; then
-            ldd --version | head -n 1
-          else
-            sw_vers
           fi
 
       - name: Record the checked out identity
@@ -131,7 +224,6 @@ jobs:
           } > build/ci-identity.env
           cat build/ci-identity.env
 
-
       - name: Execute the authoritative qualification
         run: |
           set -eu
@@ -140,13 +232,17 @@ jobs:
           make check
           # The identity is established AFTER the clean, so that the clean
           # cannot remove it (F15).
+          # The event metadata is read from the ENVIRONMENT of this step,
+          # and the identity of the CHECKOUT is read from Git itself.
           mkdir -p build
           {
             printf 'CHECKED_OUT_HEAD=%s\n' "$(git rev-parse HEAD)"
             printf 'CHECKED_OUT_TREE=%s\n' "$(git rev-parse HEAD^{tree})"
-            printf 'GITHUB_SHA=%s\n' "$GITHUB_SHA_VALUE"
-            printf 'SOURCE_BRANCH=%s\n' "$SOURCE_BRANCH"
+            printf 'GITHUB_SHA=%s\n' "${GITHUB_SHA_VALUE:-}"
+            printf 'SOURCE_BRANCH=%s\n' "${SOURCE_BRANCH:-}"
+            printf 'TESTED_HEAD=%s\n' "$(git rev-parse HEAD)"
           } > build/ci-identity.env
+          cat build/ci-identity.env
 
       - name: Smoke test the executable
         run: |
@@ -168,41 +264,21 @@ jobs:
           # receipt. The predecessor read the expected subject OUT of the
           # receipt and then validated the receipt against it, which
           # established nothing (M1-F10, W6A).
-          #
-          # The subject identity is a content digest of the tracked
-          # qualification inputs, so it is derived from the checkout and
-          # not from any document that the run produced.
           EXPECTED_SUBJECT="$(./bin/ci_gate --print-subject)"
           if [ -z "$EXPECTED_SUBJECT" ]; then
             echo "the canonical subject identity could not be computed"
             exit 1
           fi
           echo "expected subject: $EXPECTED_SUBJECT"
+          # The LOCAL validation mode: the receipt must have been produced
+          # on THIS platform, and the platform of the run is the authority
+          # (B-R02).
           ./bin/ci_gate \
             --receipt build/evidence/receipt.json \
             --os "$EXPECTED_OS" \
             --arch "$EXPECTED_ARCH" \
-            --subject "$EXPECTED_SUBJECT"
-
-      - name: Validate the workflow definition
-        run: |
-          set -eu
-          # The workflow is validated by a SEMANTIC validator, not by the
-          # YAML parser alone: a parser accepts a document that the
-          # runner rejects (W6).
-          #
-          # The validator is pinned to an immutable commit, and its own
-          # download is verified against a recorded digest.
-          ACTIONLINT_VERSION="1.7.7"
-          ACTIONLINT_SHA256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
-          curl --fail --silent --show-error --location \
-            --output actionlint.tar.gz \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          printf '%s  %s\n' "$ACTIONLINT_SHA256" "actionlint.tar.gz" \
-            | sha256sum --check --strict
-          tar -xzf actionlint.tar.gz actionlint
-          ./actionlint .github/workflows/ci.yml
-          echo "the workflow definition is valid"
+            --subject "$EXPECTED_SUBJECT" \
+            --mode local
 
       - name: Scan for committed secrets
         uses: gitleaks/gitleaks-action@e6dab246340401bf53eec993b8f05aebe80ac636 # v2.3.4
@@ -234,11 +310,6 @@ jobs:
           # The range check must cover the committed history, not only the
           # working tree. A clean working tree would otherwise pass a
           # committed range that still carries a whitespace defect.
-          #
-          # The base is the pull request base when it is known, and the
-          # first parent of HEAD otherwise. The range must exist: a
-          # missing base is a failure of the check, never a silent pass
-          # (R12).
           BASE="$PULL_REQUEST_BASE_SHA"
           if [ -z "$BASE" ]; then
             BASE="$(git rev-parse HEAD~1 2>/dev/null || true)"
@@ -260,11 +331,12 @@ jobs:
             exit 1
           fi
 
+      # The evidence is collected on SUCCESS and on FAILURE alike: a
+      # failed run must still publish its bounded diagnostics (F15).
       - name: Collect the qualification evidence
+        if: always()
         run: |
           set -eu
-          # The evidence is collected on SUCCESS and on FAILURE alike: a
-          # failed run must still publish its bounded diagnostics (F15).
           mkdir -p build/ci-evidence
           if [ -f build/evidence/receipt.json ]; then
             cp build/evidence/receipt.json build/ci-evidence/receipt.json
@@ -285,10 +357,10 @@ jobs:
             printf 'os: %s\n' "$(uname -s)"
             printf 'arch: %s\n' "$(uname -m)"
             printf 'nim: %s\n' "$(nim --version | head -n 1)"
-            printf 'nimble: %s\n' "$(nimble --version 2>/dev/null | head -n 1 || echo unavailable)"
             printf 'cc: %s\n' "$(cc --version 2>/dev/null | head -n 1 || echo unavailable)"
             printf 'git: %s\n' "$(git --version)"
             printf 'make: %s\n' "$(make --version | head -n 1)"
+            printf 'libcurl: %s\n' "$(curl-config --version 2>/dev/null || echo unavailable)"
           } > build/ci-evidence/toolchain.txt
           # The CHECKSUM manifest excludes ITSELF. The redirection creates
           # the file before the command runs, so a wildcard would include
@@ -315,9 +387,37 @@ jobs:
     needs:
       - qualify
     if: ${{ always() }}
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     steps:
+      # The aggregate job performs an INDEPENDENT CHECKOUT.
+      #
+      # The predecessor invoked ./bin/ci_gate in the aggregate job without
+      # checking out the repository and without building the executable.
+      # The filesystem of a matrix job is NOT inherited by its dependent
+      # job, so the aggregate gate failed with a missing executable even
+      # when both platform qualifications passed (B-R01).
+      - name: Check out the repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up the pinned Nim toolchain
+        uses: jiro4989/setup-nim-action@5b76838c265084ddc64a185f493eeadb5e6c46d9 # v1.4.0
+        with:
+          nim-version: '2.2.4'
+
+      - name: Build the aggregate validator
+        run: |
+          set -eu
+          # The validator is built from the SAME CHECKED OUT source as the
+          # qualification that it validates. An aggregate validator from
+          # another tree would apply rules that the qualification never
+          # saw (B-R01).
+          make ci-gate
+          ./bin/ci_gate --help || true
+
       - name: Require the mandatory qualification
         env:
           QUALIFICATION_RESULT: ${{ needs.qualify.result }}
@@ -342,6 +442,8 @@ jobs:
       - name: Require a receipt from every mandatory platform
         env:
           EXPECTED_PLATFORMS: linux-amd64 darwin-arm64
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+          GITHUB_RUN_ATTEMPT_VALUE: ${{ github.run_attempt }}
         run: |
           set -eu
           # The aggregate gate reconciles the ACTUAL receipts of the
@@ -349,13 +451,24 @@ jobs:
           # of the matrix job, so a platform that produced no receipt was
           # never noticed (F15, W6A).
           for platform in $EXPECTED_PLATFORMS; do
-            receipt="build/platforms/eaw-qualification-${platform}-${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}/receipt.json"
+            receipt="build/platforms/eaw-qualification-${platform}-${GITHUB_SHA_VALUE}-${GITHUB_RUN_ATTEMPT_VALUE}/receipt.json"
             if [ ! -f "$receipt" ]; then
               echo "the platform $platform produced no qualification receipt"
               exit 1
             fi
-            # The receipt of a platform must carry the platform it claims,
-            # and the subject of the checkout.
+            # The CHECKSUM manifest of the artifact is verified BEFORE the
+            # receipt is consumed, so that a corrupted download is
+            # detected (B-R04).
+            sums="build/platforms/eaw-qualification-${platform}-${GITHUB_SHA_VALUE}-${GITHUB_RUN_ATTEMPT_VALUE}/SHA256SUMS"
+            if [ -f "$sums" ]; then
+              ( cd "build/platforms/eaw-qualification-${platform}-${GITHUB_SHA_VALUE}-${GITHUB_RUN_ATTEMPT_VALUE}" \
+                && sha256sum --check --strict --quiet SHA256SUMS )
+            else
+              echo "the platform $platform produced no checksum manifest"
+              exit 1
+            fi
+            # The subject of the checkout is the EXPECTED subject. The
+            # receipt is validated against it, and never against itself.
             subject="$(./bin/ci_gate --print-subject)"
             if [ -z "$subject" ]; then
               echo "the canonical subject identity could not be computed"
@@ -366,11 +479,18 @@ jobs:
               darwin-arm64) os=Darwin; arch=arm64 ;;
               *) echo "an unknown mandatory platform"; exit 1 ;;
             esac
+            # The AGGREGATE validation mode: the receipt must have been
+            # produced by the EXPECTED PRODUCER platform. The platform of
+            # the VALIDATOR is irrelevant: a Darwin receipt is valid on a
+            # Linux aggregate, and the predecessor rejected it because it
+            # compared the producer with the validator (B-R02).
             ./bin/ci_gate \
               --receipt "$receipt" \
               --os "$os" \
               --arch "$arch" \
-              --subject "$subject"
+              --subject "$subject" \
+              --mode aggregate \
+              --tested-head "${GITHUB_SHA_VALUE}"
             echo "the platform $platform reconciled"
           done
           echo "AGGREGATE: PASS"

@@ -12,6 +12,7 @@
 
 import ./observation
 import ./telemetry
+import ./archive_backend
 import ./assessment
 
 type
