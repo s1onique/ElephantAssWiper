@@ -31,6 +31,7 @@ import ./acquisition_test
 import ./identity_test
 import ./transport_test
 import ./tls_test
+import ./cli_path_test
 
 proc repoRoot(): string =
   currentSourcePath().parentDir().parentDir().parentDir()
@@ -223,6 +224,7 @@ proc runTelemetryQualification*(): int =
   runAcquisitionWitnesses(harness)
   runTransportWitnesses(harness)
   runTlsWitnesses(harness)
+  runCliPathWitnesses(harness)
   runIdentityWitnesses(harness)
 
   let failures = harness.report()

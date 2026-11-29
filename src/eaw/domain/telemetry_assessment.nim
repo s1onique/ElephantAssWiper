@@ -97,6 +97,23 @@ proc assessTelemetry*(cluster: ClusterObservation;
     result.recoverabilityStatus = hsUnknown
     return result
 
+  # The identity of the acquisition. When the topology CHANGED during the
+  # acquisition, the collection describes an INTERMEDIATE state that was
+  # never observed as a whole, and the evidence is therefore incomplete
+  # (B-R06, W2).
+  if telemetry.acquisitionIdentity.topologyChanged:
+    for name in telemetry.acquisitionIdentity.replacedPods:
+      result.findings.add(DiagnosticDetail(
+        finding: dfTelemetryIdentityConflict,
+        severity: fsIncomplete,
+        instance: name,
+        detail: "the Pod of the instance was replaced during the acquisition"))
+    if telemetry.acquisitionIdentity.primaryChanged:
+      result.findings.add(DiagnosticDetail(
+        finding: dfTelemetryIdentityConflict,
+        severity: fsIncomplete,
+        detail: "the primary of the cluster changed during the acquisition"))
+
   var slotFindings = 0
   var archiveFindings = 0
   var replicationFindings = 0

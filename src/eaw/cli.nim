@@ -13,6 +13,7 @@ import ./domain/observation
 import ./domain/assessment
 import ./domain/telemetry
 import ./domain/telemetry_assessment
+import ./domain/acquisition_identity
 import ./cli_diagnostic
 import ./cli_render
 
@@ -281,13 +282,28 @@ proc runInspect*(parsed: ParsedArgs): int =
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem
         continue
-      let (telemetry, problems) = acquireTelemetryOverHttp(bindings,
+      var (telemetry, problems) = acquireTelemetryOverHttp(bindings,
         cluster.identity.clusterUid, collection.observedAt,
         "collection-" & cluster.identity.clusterUid,
         observedClusterConfiguration(cluster))
       for problem in problems:
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem
+      # The topology is observed AGAIN, so that the acquisition is bounded
+      # by a BEFORE and an AFTER observation. A Pod that was replaced, or
+      # a primary that moved, during the acquisition is detected (B-R06).
+      let (afterOk, afterCollection, afterErr, afterCode) =
+        collectLive(request)
+      if not afterOk:
+        stderr.writeLine("eaw: the topology could not be observed again: " &
+          afterErr)
+        telemetryProblems.add afterErr
+      else:
+        for observed in afterCollection.clusters:
+          if observed.identity.name != cluster.identity.name:
+            continue
+          telemetry.acquisitionIdentity = establishAcquisitionIdentity(
+            cluster, observed)
       diagnostics.add(assessTelemetry(cluster, telemetry))
 
   if parsed.output == ofJson:

@@ -17,6 +17,7 @@ import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/telemetry
 import ../../src/eaw/domain/archive_backend
 import ../../src/eaw/domain/telemetry_assessment
+import ../../src/eaw/domain/acquisition_identity
 import ../support/harness
 import ../support/registry
 import ../support/factories
@@ -33,11 +34,18 @@ proc runIdentityWitnesses*(harness: Harness) =
   ## Executes the identity and archive witnesses.
   let cluster = identityCluster()
 
-  # M133 a changed pod UID is an identity conflict.
+  # M133 a Pod that is REPLACED during the acquisition is detected.
+  #
+  # The predecessor witness compared an OBSERVED Pod UID with a
+  # TELEMETRY Pod UID, and it edited the domain object that the assessment
+  # consumed. It therefore never exercised the acquisition sequence, and
+  # it proved nothing about a replacement that happens WHILE the
+  # exposition is collected (B-R06, W2).
+  #
+  # The witness now establishes the identity of an acquisition round from
+  # a BEFORE and an AFTER observation of the topology, and it requires the
+  # PRODUCTION assessment to report the replacement.
   harness.setCase("telemetry-identity")
-  var changed = identityCluster()
-  # The telemetry reports a Pod UID that the observation does not carry.
-  changed.instances[1].identity.podRef.uid = "uid-pod-elephant-2-new"
   var telemetry: TelemetryCollection
   telemetry.clusterUid = cluster.identity.clusterUid
   telemetry.collectionId = "c1"
@@ -50,18 +58,81 @@ proc runIdentityWitnesses*(harness: Harness) =
     instanceName: "elephant-2", source: "fixture",
     observedAt: "2026-01-01T00:00:00Z", collectionId: "c1"))
   telemetry.instances.add(inst)
-  let changedAssessment = assessTelemetry(changed, telemetry)
-  harness.check("M133", "a changed pod UID is an identity conflict",
+
+  # The BEFORE observation. The instance carries the Pod UID that the
+  # first observation of the topology reported.
+  let before = identityCluster()
+  # The AFTER observation. The SAME instance name carries a DIFFERENT Pod
+  # UID: the Pod was REPLACED while the exposition was collected.
+  var after = identityCluster()
+  after.instances[1].identity.podRef.uid = "uid-pod-elephant-2-new"
+  telemetry.acquisitionIdentity = establishAcquisitionIdentity(before, after)
+  harness.check("M133", "the replaced Pod is detected",
+    telemetry.acquisitionIdentity.wasReplaced("elephant-2"),
+    "the replaced Pod was not detected")
+  harness.check("M133", "the acquisition identity reports the change",
+    telemetry.acquisitionIdentity.topologyChanged,
+    "the topology change was not detected")
+  let changedAssessment = assessTelemetry(cluster, telemetry)
+  harness.check("M133", "a replaced pod UID is an identity conflict",
     changedAssessment.hasFinding(dfTelemetryIdentityConflict),
     "the changed pod UID was not reported")
   harness.check("M133", "the identity conflict makes the telemetry incomplete",
     not changedAssessment.telemetryComplete)
 
-  # M134 a changed primary identity is an identity conflict.
+  # A STABLE topology establishes NO change, so that the witness proves
+  # something and not merely that the replacement is detected.
+  var stableTelemetry: TelemetryCollection
+  stableTelemetry.clusterUid = cluster.identity.clusterUid
+  stableTelemetry.collectionId = "c1"
+  stableTelemetry.observedAt = "2026-01-01T00:00:00Z"
+  stableTelemetry.instances.add(inst)
+  stableTelemetry.acquisitionIdentity = establishAcquisitionIdentity(before,
+    before)
+  harness.check("M133", "a stable topology establishes no change",
+    not stableTelemetry.acquisitionIdentity.topologyChanged,
+    "a stable topology was reported as changed")
+  let stableAssessment = assessTelemetry(cluster, stableTelemetry)
+  harness.check("M133", "a stable topology reports no identity conflict",
+    not stableAssessment.hasFinding(dfTelemetryIdentityConflict),
+    "the stable topology reported an identity conflict")
+
+  # M134 a primary that MOVES during the acquisition is detected.
+  #
+  # The predecessor witness compared a telemetry of ANOTHER cluster with
+  # the observed cluster. It never exercised a primary transition, and the
+  # receipt therefore described another Cluster UID instead of a primary
+  # transition (B-R06, W2).
   harness.setCase("telemetry-identity")
+  var movingTelemetry: TelemetryCollection
+  movingTelemetry.clusterUid = cluster.identity.clusterUid
+  movingTelemetry.collectionId = "c2"
+  movingTelemetry.observedAt = "2026-01-01T00:00:00Z"
+  movingTelemetry.instances.add(inst)
+  # The BEFORE observation names ``elephant-1`` as the current primary.
+  let beforeMove = identityCluster()
+  # The AFTER observation names ``elephant-2``: the primary MOVED while
+  # the exposition was collected.
+  var afterMove = identityCluster()
+  afterMove.currentPrimary = observed("elephant-2")
+  afterMove.instances[0].isCurrentPrimary = observed(false)
+  afterMove.instances[1].isCurrentPrimary = observed(true)
+  movingTelemetry.acquisitionIdentity = establishAcquisitionIdentity(beforeMove,
+    afterMove)
+  harness.check("M134", "the primary transition is detected",
+    movingTelemetry.acquisitionIdentity.primaryChanged,
+    "the primary transition was not detected")
+  let moveAssessment = assessTelemetry(cluster, movingTelemetry)
+  harness.check("M134", "a primary transition is an identity conflict",
+    moveAssessment.hasFinding(dfTelemetryIdentityConflict),
+    "the primary transition was not reported")
+  harness.check("M134", "the primary transition makes the telemetry incomplete",
+    not moveAssessment.telemetryComplete)
+
+  # A telemetry of ANOTHER cluster remains an identity conflict.
   var otherCluster: TelemetryCollection
   otherCluster.clusterUid = "uid-cluster-another"
-  otherCluster.collectionId = "c2"
+  otherCluster.collectionId = "c3"
   otherCluster.observedAt = "2026-01-01T00:00:00Z"
   let otherAssessment = assessTelemetry(cluster, otherCluster)
   harness.check("M134", "a telemetry of another cluster is an identity conflict",

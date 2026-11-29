@@ -17,6 +17,7 @@ import std/options
 
 import ./observation
 import ./archive_backend
+import ./acquisition_identity
 
 type
   TelemetryProvenance* = object
@@ -252,6 +253,14 @@ type
     clusterUid*: string
     collectionId*: string
     observedAt*: string
+    acquisitionIdentity*: AcquisitionIdentity
+      ## The identity of the acquisition round.
+      ##
+      ## The identity bounds the acquisition with a BEFORE and an AFTER
+      ## observation of the topology. A collection without it carries no
+      ## evidence about the topology that held WHILE the exposition was
+      ## collected, and a Pod that was replaced during the acquisition is
+      ## therefore undetectable (B-R06, W2).
     instances*: seq[InstanceTelemetry]
     archiveBackend*: ArchiveBackend
     archiveBackendDetail*: string
