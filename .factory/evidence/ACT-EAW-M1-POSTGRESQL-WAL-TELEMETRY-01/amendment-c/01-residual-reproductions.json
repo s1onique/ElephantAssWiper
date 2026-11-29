@@ -1,0 +1,168 @@
+{
+  "act_id": "ACT-EAW-M1-POSTGRESQL-WAL-TELEMETRY-01",
+  "amendment": "C",
+  "entry_head": "bfe32cb8535e5fb8910e01f2499d02fb010c8ab9",
+  "findings": [
+    {
+      "disposition": "CLOSED",
+      "expected_result": "1 (the aggregate job checks out the repository and builds the validator)",
+      "finding_id": "B-R01",
+      "observed_result": "0 before the amendment: the aggregate job invoked ./bin/ci_gate without a checkout and without building it",
+      "production_path": ".github/workflows/ci.yml :: job ci-gate",
+      "reproduction_command": "grep -A6 'Require a receipt from every mandatory platform' .github/workflows/ci.yml | grep -c 'actions/checkout'",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "CI GATE: PASS (the aggregate mode compares the receipt with the EXPECTED PRODUCER)",
+      "finding_id": "B-R02",
+      "observed_result": "CI GATE: FAIL before the amendment: the platform of the receipt was compared with the platform of the VALIDATOR",
+      "production_path": "src/eaw/qualification/ci_gate.nim :: evaluateCiGate",
+      "reproduction_command": "bin/ci_gate --receipt <darwin receipt> --os Darwin --arch arm64 --subject <subject> --mode aggregate",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "0 (the Linux actionlint binary is not executed in the platform matrix)",
+      "finding_id": "B-R03",
+      "observed_result": "1 before the amendment: the macOS ARM64 job executed the Linux AMD64 actionlint binary",
+      "production_path": ".github/workflows/ci.yml :: job qualify",
+      "reproduction_command": "grep -c 'actionlint_.*_linux_amd64' .github/workflows/ci.yml",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "1 (the Nim distribution carries its own digest verification)",
+      "finding_id": "B-R04",
+      "observed_result": "0 before the amendment: the actionlint digest was verified and called the toolchain verification",
+      "production_path": ".github/workflows/ci.yml :: job qualify",
+      "reproduction_command": "grep -c 'Verify the Nim toolchain distribution' .github/workflows/ci.yml",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the total deadline, the body bound and the redirect prohibition are enforced DURING the transfer",
+      "finding_id": "B-R05",
+      "observed_result": "the synchronous client buffered the response before the checks; the amendment replaced the transport with libcurl and the witnesses measure the SERVER side",
+      "production_path": "src/eaw/adapters/metrics_http.nim :: acquireMetrics",
+      "reproduction_command": "tests/telemetry/transport_test.nim :: runTransportWitnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the endpoint identity is STRUCTURED and the acquisition is bounded by a before and an after observation",
+      "finding_id": "B-R06",
+      "observed_result": "the instance name was the first component of the host part of the URL; no post acquisition observation existed",
+      "production_path": "src/eaw/cli.nim :: runInspect",
+      "reproduction_command": "tests/telemetry/cli_path_test.nim :: runCliPathWitnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "a POSITIVE ownership is required and the coverage is a SET comparison",
+      "finding_id": "B-R07",
+      "observed_result": "an observed ownership of FALSE was accepted; the coverage was a count of the bound instances",
+      "production_path": "src/eaw/domain/telemetry_assessment.nim :: assessTelemetry",
+      "reproduction_command": "tests/telemetry/identity_test.nim :: M136 and the ownership witnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "both paths use the SAME finalization",
+      "finding_id": "B-R08",
+      "observed_result": "the HTTP path performed neither the sender reconciliation nor the slot consumer resolution",
+      "production_path": "src/eaw/adapters/telemetry_finalize.nim :: finalizeCollection",
+      "reproduction_command": "tests/telemetry/contract_test.nim :: the fixture and the HTTP comparison",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "a fractional second RFC3339 timestamp is parsed and the live path passes the observation time",
+      "finding_id": "B-R09",
+      "observed_result": "only the whole second formats were accepted and the live path omitted the observation time",
+      "production_path": "src/eaw/domain/lease.nim :: parseRfc3339",
+      "reproduction_command": "tests/unit/main.nim :: the lease freshness witnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the recoverability consumes the IDENTITY FILTERED collection",
+      "finding_id": "B-R10",
+      "observed_result": "the ORIGINAL, unfiltered instances were passed to the recoverability assessor",
+      "production_path": "src/eaw/domain/telemetry_assessment.nim :: assessTelemetry",
+      "reproduction_command": "tests/telemetry/identity_test.nim :: M136",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the archive backend is derived from the OBSERVED cluster specification",
+      "finding_id": "B-R11",
+      "observed_result": "the HTTP path always reported an UNKNOWN backend and read no cluster configuration",
+      "production_path": "src/eaw/domain/cluster_configuration.nim :: clusterConfigurationOf",
+      "reproduction_command": "tests/telemetry/contract_test.nim :: the archive backend witnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "a missing WAL share makes the storage evidence INCOMPLETE",
+      "finding_id": "B-R12",
+      "observed_result": "the finding was emitted while the completeness flag stayed true",
+      "production_path": "src/eaw/domain/telemetry_dimensions.nim :: assessInstanceDimensions",
+      "reproduction_command": "tests/telemetry/main.nim :: the storage witnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "an archival failure increments the ARCHIVE counter and the conditions are typed",
+      "finding_id": "B-R13",
+      "observed_result": "the archival failure incremented the SLOT counter, and the global counters were consulted inside the per instance loop",
+      "production_path": "src/eaw/domain/telemetry_dimensions.nim :: assessInstanceDimensions",
+      "reproduction_command": "tests/telemetry/main.nim :: M123 and M125",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "a logical slot RETAINS WAL and is reported, but never attributed to a standby",
+      "finding_id": "B-R14",
+      "observed_result": "every logical slot was discarded and the receipt recorded the OPPOSITE of the requested correction",
+      "production_path": "src/eaw/domain/telemetry_dimensions.nim :: assessInstanceDimensions",
+      "reproduction_command": "tests/telemetry/main.nim :: M124",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "a fractional value and an out of range value are rejected before the conversion",
+      "finding_id": "B-R15",
+      "observed_result": "the value was converted directly into a uint64 and truncated",
+      "production_path": "src/eaw/adapters/metrics_contract.nim :: bytesFrom",
+      "reproduction_command": "tests/telemetry/contract_test.nim :: the numeric conversion witnesses",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the published manifest is compared with the CANONICAL manifest entry by entry",
+      "finding_id": "B-R16",
+      "observed_result": "the checkout was reconciled with ITSELF and an unrelated published path satisfied the check",
+      "production_path": "tools/ci_gate.nim :: the subject manifest comparison",
+      "reproduction_command": "tests/qualification/receipt_controls.nim :: RC01, RC02 and RC03",
+      "reproduction_exit_status": 1
+    },
+    {
+      "disposition": "CLOSED",
+      "expected_result": "the canonical execution record validator decides the validity of the records",
+      "finding_id": "B-R17",
+      "observed_result": "only the witness identities were counted; a failed status, a wrong suite, a missing exit status and a forged digest were accepted",
+      "production_path": "tools/ci_gate.nim :: the execution record validation",
+      "reproduction_command": "tests/qualification/receipt_controls.nim :: RC04 to RC13",
+      "reproduction_exit_status": 1
+    }
+  ],
+  "method": "The reproductions were EXECUTED against the entry head in a detached worktree. The counterexamples that the review derived from the source were therefore confirmed by an executed command, and not merely asserted.",
+  "preserved_obligations": 156,
+  "summary": {
+    "closed": 17,
+    "open": 0,
+    "reproduced": 17
+  },
+  "title": "TERMINAL_OPERATIONAL_PATH_AND_CI_CLOSURE"
+}

@@ -165,12 +165,19 @@ proc evaluateCiGate*(input: CiGateInput): CiGateResult =
   ## bypass. The predecessor compared the declared counters and skipped
   ## every identity check whose input was empty, so a document that carried
   ## nothing at all satisfied the gate (M1-F19, W6A).
-  if input.platform.actualOs.len > 0 and
-     input.platform.actualOs != input.platform.expectedOs:
-    result.problems.add "the operating system of the run is not the expected one"
-  if input.platform.actualArch.len > 0 and
-     input.platform.actualArch != input.platform.expectedArch:
-    result.problems.add "the architecture of the run is not the expected one"
+  # The platform of the RUN. The local mode requires the run to happen on
+  # the EXPECTED host. The aggregate mode does NOT: the aggregate gate
+  # runs on a DIFFERENT host than the producer, and the host that
+  # reconciles the receipts is irrelevant to the validity of a receipt
+  # (B-R02).
+  if input.mode == cvmLocal:
+    if input.platform.actualOs.len > 0 and
+       input.platform.actualOs != input.platform.expectedOs:
+      result.problems.add "the operating system of the run is not the " &
+        "expected one"
+    if input.platform.actualArch.len > 0 and
+       input.platform.actualArch != input.platform.expectedArch:
+      result.problems.add "the architecture of the run is not the expected one"
   if input.receiptStatus != "passed":
     result.problems.add "the qualification receipt does not report a pass"
   if input.mandatoryMissing.len > 0:
