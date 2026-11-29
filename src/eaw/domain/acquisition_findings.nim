@@ -10,8 +10,6 @@
 ## stays within the source length limit. The module is PURE: it reads no
 ## clock and consults no adapter.
 
-import ./observation
-import ./telemetry
 import ./telemetry_vocabulary
 import ./acquisition_identity
 

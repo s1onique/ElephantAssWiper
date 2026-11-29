@@ -168,12 +168,28 @@ proc runCliPathWitnesses*(harness: Harness) =
     # The OPERATIONAL COMMAND. The arguments reach the process as SEPARATE
     # argv entries, and the command is never interpolated into a shell
     # string (AGENTS rule 6).
-    let execution = runBoundedProcess(executable,
-      @["inspect", "elephant", "--fixture", root / "tests" / "fixtures" /
-        "healthy", "--metrics-config", config, "--output", "json"],
-      60000, 4 * 1024 * 1024, root)
-    harness.check("M144", "the CLI completed", execution.outcome == poCompleted,
-      "the CLI did not complete: " & $execution.outcome)
+    #
+    # The CLI runs with ITS OWN streams. The CLI is a CHILD of a process
+    # that is ITSELF the child of a bounded runner, and a child that
+    # inherits the streams of its caller holds the pipe of that runner
+    # open. The qualification would then wait for a pipe that no process
+    # closes (R07).
+    let cliLog = work / "cli.log"
+    let shell = findExe("sh")
+    var outcome = "the shell executable is not available"
+    var exitCode = -1
+    var output = ""
+    if shell.len > 0:
+      let command = "exec 1>" & cliLog & " 2>&1; exec " & executable &
+        " inspect elephant --fixture " & root / "tests" / "fixtures" /
+        "healthy" & " --metrics-config " & config & " --output json"
+      let execution = runBoundedProcess(shell, @["-c", command], 60000,
+        4 * 1024 * 1024, root)
+      outcome = $execution.outcome
+      exitCode = execution.exitCode
+      output = if fileExists(cliLog): readFile(cliLog) else: ""
+    harness.check("M144", "the CLI completed", outcome == "poCompleted",
+      "the CLI did not complete: " & outcome)
     # The SERVER received the request. The evidence is INDEPENDENT of the
     # output document.
     harness.check("M144", "the server received the request",
@@ -182,7 +198,7 @@ proc runCliPathWitnesses*(harness: Harness) =
     var document: JsonNode
     var parsed = false
     try:
-      document = parseJson(execution.stdout)
+      document = parseJson(output)
       parsed = true
     except JsonParsingError:
       parsed = false
@@ -208,24 +224,30 @@ proc runCliPathWitnesses*(harness: Harness) =
       # exposition of the fixture is INCOMPLETE for the archive, so the
       # diagnostic is incomplete and the exit status reports it.
       harness.check("M144", "the exit status agrees with the evidence",
-        execution.exitCode == 4 or execution.exitCode == 0,
-        "the exit status was " & $execution.exitCode)
+        exitCode == 4 or exitCode == 0,
+        "the exit status was " & $exitCode)
 
   # An endpoint that names NO observed instance produces PROVISIONAL
   # evidence only, and it never establishes an authoritative identity.
   let unboundConfig = work / "unbound.json"
   if writeConfig(unboundConfig,
       "http://127.0.0.1:" & $port & "/metrics", "elephant-99", "uid-pod-none"):
-    let execution = runBoundedProcess(executable,
-      @["inspect", "elephant", "--fixture", root / "tests" / "fixtures" /
-        "healthy", "--metrics-config", unboundConfig, "--output", "json"],
-      60000, 4 * 1024 * 1024, root)
-    harness.check("M144", "an unbound endpoint is reported",
-      execution.stderr.contains("does not name an observed instance") or
-        execution.stderr.contains("not bound to an observed instance"),
-      "the unbound endpoint was not reported")
-    harness.check("M144", "an unbound endpoint yields an incomplete exit",
-      execution.exitCode != 0,
-      "the unbound endpoint reported a success")
+    let unboundLog = work / "unbound.log"
+    let shell = findExe("sh")
+    if shell.len > 0:
+      let command = "exec 1>" & unboundLog & " 2>&1; exec " & executable &
+        " inspect elephant --fixture " & root / "tests" / "fixtures" /
+        "healthy" & " --metrics-config " & unboundConfig & " --output json"
+      let execution = runBoundedProcess(shell, @["-c", command], 60000,
+        4 * 1024 * 1024, root)
+      let unboundOutput = if fileExists(unboundLog): readFile(unboundLog)
+                          else: ""
+      harness.check("M144", "an unbound endpoint is reported",
+        unboundOutput.contains("does not name an observed instance") or
+          unboundOutput.contains("not bound to an observed instance"),
+        "the unbound endpoint was not reported")
+      harness.check("M144", "an unbound endpoint yields an incomplete exit",
+        execution.exitCode != 0,
+        "the unbound endpoint reported a success")
 
   removeDir(work)

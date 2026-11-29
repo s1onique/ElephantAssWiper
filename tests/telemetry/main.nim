@@ -13,9 +13,6 @@ import std/[os, strutils, json, tables, options]
 
 import ../../src/eaw/adapters/metrics_fixture
 import ../../src/eaw/adapters/metrics_parser
-import ../../src/eaw/adapters/metrics_collector
-import ../../src/eaw/adapters/metrics_contract
-import ../../src/eaw/adapters/metrics_http
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/assessment

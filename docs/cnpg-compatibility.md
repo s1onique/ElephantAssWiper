@@ -15,6 +15,34 @@ verification. A release candidate is a specific, immutable tag, but a
 *final* release tag is preferred whenever one exists: a release candidate
 may be superseded before it ships.
 
+## Live verification of the 1.28 family
+
+The first live reconnaissance against a CNPG **1.28.1** deployment
+(`ghcr.io/cloudnative-pg/cloudnative-pg:1.28.1`, commit `1ecc48340`)
+established the following facts about the metrics exporter of that
+family. They are OBSERVED, not inferred.
+
+| Fact                                              | Observed value                                                                 | Consequence for EAW |
+| ------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------- |
+| `cnpg_collector_pg_wal{value="volume_max"}`      | `NaN` on every observed instance, healthy and broken alike                        | The WAL volume capacity in SEGMENTS is **UNOBSERVED**. EAW must never report it as zero, and the WAL occupancy is **UNKNOWN** on this family. |
+| `cnpg_collector_pg_wal{value="volume_size"}`      | `NaN`                                                                          | The WAL volume capacity in BYTES is **UNOBSERVED**. |
+| `cnpg_collector_pg_wal{value="slots_max"}`        | `NaN`                                                                          | The slot bound is **UNOBSERVED**. |
+| `cnpg_collector_pg_wal{value="max"}`              | `64` on every observed instance                                                 | The value is the WAL SEGMENT count limit, and NOT a byte quantity. Reading it as a byte quantity produces an impossible ratio (M1-F02). |
+| `cnpg_pg_replication_slots_pg_wal_lsn_diff`       | **negative** (`-160`) on a healthy slot, positive (`3.79e+10`) on a retained one | The metric is a SIGNED difference. A negative value means the slot is AHEAD of the reader, and it is **NOT** a retention. |
+| `cnpg_pg_replication_slots_active`                | `1` for an active slot, `0` for an inactive one                                  | The activity is the DIRECT evidence that a slot is not being consumed. |
+| `cnpg_pg_replication_streaming_replicas`          | `2` on a healthy primary, `0` when the primary is down                            | The counter reports the streaming replicas of the reporter, and NOT the health of the reporter. |
+| `cnpg_pg_replication_lag`                         | a bare gauge, `0` on every observed instance                                     | The replica lag is a dimension that is SEPARATE from the slot retention, and it can be `0` while tens of gigabytes are retained. |
+| `cnpg_pg_settings_setting{name="max_slot_wal_keep_size"}` | `-1`                                                                    | The operator does NOT bound the slot retention. The retention grows until the volume is full. |
+| `spec.replicationSlots.highAvailability.enabled`  | `true`                                                                          | The managed slot prefix is only meaningful when the high availability slots are ENABLED. A disabled high availability manages NO slot, and the prefix names a relationship that does not exist (B-R15). |
+| `spec.replicationSlots.highAvailability.slotPrefix` | `_cnpg_`                                                                     | The managed slot prefix is the OBSERVED prefix, and it is authoritative for the managed slot relationship (B-R14). |
+| The primary Lease                                 | **absent** in the observed namespace                                             | The primary is established by the instance role label and by `status.currentPrimary`, and NOT by a Lease. An absent Lease is `esMissing`, never an observed lease holder. |
+
+The three WAL conditions are therefore DISTINCT on this family, and the
+live evidence of the first reconnaissance established exactly ONE of
+them: the replication slot retained 37.9 GB for a replica whose primary
+could not start, while the archiving had completed 2260 segments with
+**zero** awaiting archival. The archive offloading was NOT failing.
+
 ## Sources of verification
 
 | Source                                                     | What it established                                     |

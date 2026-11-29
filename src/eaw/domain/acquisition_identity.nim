@@ -13,7 +13,7 @@
 ## The module is PURE: it reads no clock and consults no adapter. The two
 ## observations are INPUTS.
 
-import std/[tables, sets, algorithm]
+import std/[tables, algorithm]
 
 import ./observation
 

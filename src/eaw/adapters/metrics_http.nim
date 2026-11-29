@@ -34,7 +34,6 @@ import ./curl_transport
 import ./curl_outcome
 import ./metrics_parser
 import ./metrics_collector
-import ./metrics_contract
 import ./telemetry_finalize
 import ../domain/telemetry
 import ../domain/archive_backend
@@ -346,8 +345,10 @@ proc acquireTelemetryOverHttp*(endpoints: seq[EndpointBinding];
   # the standbys that the reported rows describe (B-R08).
   var reportingInstanceName = ""
   var reportingPodUid = ""
-  let slotPrefix = if configuration.managedSlotPrefix.len > 0:
-                     configuration.managedSlotPrefix else: ManagedSlotPrefix
+  # The prefix is the OBSERVED one. An EMPTY prefix means that the
+  # operator manages no high availability slot, and it is never replaced
+  # with the default (B-R15).
+  let slotPrefix = configuration.managedSlotPrefix
   for binding in endpoints:
     let httpResult = acquireMetrics(binding.config)
     if httpResult.outcome != hoRetrieved:

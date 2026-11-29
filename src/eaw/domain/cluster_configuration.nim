@@ -97,12 +97,22 @@ proc managedSlotPrefixOf*(spec: JsonNode): string =
   ## declare one, because the operator itself applies the default. A
   ## prefix that was OBSERVED is authoritative for the managed slot
   ## relationship (B-R14).
+  ##
+  ## The prefix is EMPTY when the operator manages NO high availability
+  ## slots. The operator creates no managed slot in that case, and a
+  ## prefix that names a relationship that the operator does not create
+  ## is a relationship that does not exist (B-R15).
   if spec.hasKey("replicationSlots") and
      spec["replicationSlots"].kind == JObject:
     let slots = spec["replicationSlots"]
     if slots.hasKey("highAvailability") and
        slots["highAvailability"].kind == JObject:
       let ha = slots["highAvailability"]
+      # The ENABLEMENT is consulted first. A disabled high availability
+      # means that the operator manages no slot at all (B-R15).
+      if ha.hasKey("enabled") and ha["enabled"].kind == JBool and
+         not ha["enabled"].getBool:
+        return ""
       if ha.hasKey("slotPrefix") and ha["slotPrefix"].kind == JString:
         let prefix = ha["slotPrefix"].getStr
         if prefix.len > 0:

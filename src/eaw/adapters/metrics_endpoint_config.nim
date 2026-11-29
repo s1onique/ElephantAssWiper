@@ -11,7 +11,7 @@
 ## PROBLEMS that it found: a malformed configuration is a problem, never an
 ## empty list of endpoints (W3).
 
-import std/[os, strutils, json]
+import std/[os, json]
 
 import ./metrics_http
 

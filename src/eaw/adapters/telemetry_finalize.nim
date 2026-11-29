@@ -20,7 +20,6 @@
 ## reads a clock and never touches the network.
 
 import ./metrics_collector
-import ./metrics_contract
 import ./metrics_parser
 import ../domain/telemetry
 import ../domain/archive_backend
@@ -167,8 +166,10 @@ proc finalizeCollection*(collection: var TelemetryCollection;
   ## of the attributed metrics (B-R08).
   applySenderDimensions(primarySamples, collection, reportingInstanceName,
     reportingPodUid)
-  let prefix = if configuration.managedSlotPrefix.len > 0:
-                 configuration.managedSlotPrefix else: ManagedSlotPrefix
+  # The prefix is the OBSERVED one. An EMPTY prefix means that the
+  # operator manages no high availability slot, and it is never replaced
+  # with the default (B-R15).
+  let prefix = configuration.managedSlotPrefix
   resolveSlotConsumers(collection, prefix)
   if configuration.observed:
     let (backend, detail) = parseArchiveBackendName(configuration.archiveBackendName)

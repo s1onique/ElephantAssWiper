@@ -11,6 +11,7 @@ import ../../src/eaw/domain/lifecycle
 import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/compatibility
 import ../../src/eaw/domain/mapping
+import ../../src/eaw/domain/cluster_configuration
 import ../../src/eaw/adapters/kubernetes
 import ../../src/eaw/adapters/fixtures
 import ../support/harness
@@ -262,6 +263,34 @@ proc runCorrectionWitnesses*(): int =
     not completeAssessment.archiveEvidenceComplete)
   harness.check("C21", "the overall observation is never complete in M0",
     not completeAssessment.observationComplete)
+
+  # B-R15 the managed slot prefix requires the HA ENABLEMENT.
+  #
+  # The operator manages NO high availability slot when the high
+  # availability slots are DISABLED, and a prefix that names a relationship
+  # that the operator does not create is a relationship that does not
+  # exist.
+  harness.setCase("completeness-dimensions")
+  let disabledSpec = newJObject()
+  disabledSpec["replicationSlots"] = newJObject()
+  disabledSpec["replicationSlots"]["highAvailability"] = newJObject()
+  disabledSpec["replicationSlots"]["highAvailability"]["enabled"] = %false
+  disabledSpec["replicationSlots"]["highAvailability"]["slotPrefix"] = %"_cnpg_"
+  harness.check("C21", "a disabled high availability manages no slot",
+    managedSlotPrefixOf(disabledSpec).len == 0,
+    "the prefix was " & managedSlotPrefixOf(disabledSpec))
+  let enabledSpec = newJObject()
+  enabledSpec["replicationSlots"] = newJObject()
+  enabledSpec["replicationSlots"]["highAvailability"] = newJObject()
+  enabledSpec["replicationSlots"]["highAvailability"]["enabled"] = %true
+  enabledSpec["replicationSlots"]["highAvailability"]["slotPrefix"] = %"_cnpg_"
+  harness.check("C21", "an enabled high availability manages the observed prefix",
+    managedSlotPrefixOf(enabledSpec) == "_cnpg_",
+    "the prefix was " & managedSlotPrefixOf(enabledSpec))
+  let undeclaredSpec = newJObject()
+  harness.check("C21", "an undeclared high availability uses the default prefix",
+    managedSlotPrefixOf(undeclaredSpec) == DefaultManagedSlotPrefix,
+    "the prefix was " & managedSlotPrefixOf(undeclaredSpec))
 
   # A19 malformed fencing evidence cannot mean unfenced.
   harness.setCase("malformed-fencing-evidence")
