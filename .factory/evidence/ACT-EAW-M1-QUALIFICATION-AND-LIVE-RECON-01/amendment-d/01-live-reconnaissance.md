@@ -204,7 +204,7 @@ The byte quantity matches the exporter exactly:
 
 ## Observations over time
 
-Four observations were taken, all beyond the exporter cache interval.
+Five observations were taken, all beyond the exporter cache interval.
 
 | Observation | UTC timestamp        | `confluence-7` `pg_wal` count | `pg_wal` size  | `_cnpg_confluence_4` `lsn_diff` | archive `ready` |
 | ----------- | -------------------- | ----------------------------- | -------------- | -------------------------------- | --------------- |
@@ -212,6 +212,7 @@ Four observations were taken, all beyond the exporter cache interval.
 | 2           | 2026-11-29T02:35Z    | 2260                          | 3.791650816e+10 | 3.791650812e+10                  | 0               |
 | 3           | 2026-11-29T02:36Z    | 2260                          | 3.791650816e+10 | 3.791650812e+10                  | 0               |
 | 4           | 2026-11-29T07:04Z    | 2260                          | 3.791650816e+10 | 3.791650812e+10                  | 0               |
+| 5           | 2026-11-29T08:12Z    | 2260                          | 3.791650816e+10 | 3.791650812e+10                  | 0               |
 
 The evidence is STABLE. The condition is not transient, and it is not
 growing at the observed interval.

@@ -5,21 +5,25 @@
 | Parameter                        | Value                                            |
 | -------------------------------- | ------------------------------------------------ |
 | `ENTRY_HEAD`                     | `64f1f26e1368e4a4818ebaeff037cb32ef5035bc`       |
-| `TESTED_HEAD`                    | `64f1f26e1368e4a4818ebaeff037cb32ef5035bc`       |
-| `FINAL_HEAD`                     | `cd1ea9cf8fb9a28e4c14da9dedf0d43b5425ed42`       |
-| `SUBJECT_SHA256`                 | `47bf0a0fdf5f0b50ac85083100de1c04b8b96e129ef4cfb4e8861d520f5cd29d` |
+| `TESTED_HEAD`                    | `7a8e5636d5069e0ccc78981b3394ca0d9ed5f4ce`       |
+| `FINAL_HEAD`                     | the commit that carries this report               |
+| `SUBJECT_SHA256`                 | `4ff1f3c3537471c9ca70962934d878cf26f21ce3dbf4cf062f1301b5f49aecfa` |
 | `REGISTRY_SHA256`                | `239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680` |
 | `HISTORICAL_EVIDENCE_PRESERVED` | **true**                                          |
 
-The receipt tested the ENTRY head, because the source closure was
-qualified BEFORE it was committed. The final head carries the source
-closure and the evidence, and it does not change the qualification
-subject of the source that it carries: the evidence directory is
-excluded from the subject by the documented exclusion rule.
+The registry identity is UNCHANGED from Amendment B and Amendment C, and
+the number of distinct mandatory obligations is unchanged at **156**. The
+qualification framework was therefore not expanded.
 
 The qualification produced **226** subject manifest entries (Amendment C
-produced 219), **156** distinct mandatory obligations (unchanged), and
-**788** passing assertions.
+produced 219), **156** of **156** mandatory obligations, **791** passing
+assertions, and **14** recorded executable identities. Every suite exited
+with zero.
+
+The receipt tested the head that carries the source closure, and the
+receipt carries the `git` subject authority. The historical evidence of
+Amendment C was not modified: the ordinary receipt was written into the
+ignored `build/evidence/` directory, and the promotion was not performed.
 
 The historical evidence of Amendment C was NOT modified. The ordinary
 receipt was written into the ignored `build/evidence/` directory, and the
