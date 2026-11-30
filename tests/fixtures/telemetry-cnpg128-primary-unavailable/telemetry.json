@@ -1,0 +1,23 @@
+{
+  "description": "SYNTHETIC SCENARIO. It is deliberately constructed and it is NOT a capture and NOT a reconstruction of an observed exposition. The scenario exercises the case in which the designated primary exposes no replication slot at all, so that the primary side slot state is UNKNOWN rather than an observed zero, while a standby holds a large local slot distance with its receiver down. The measurements are CONSTRUCTED to exercise that behaviour and they must never be cited as evidence of an incident.",
+  "provenance": "synthetic",
+  "observedAt": "2026-11-28T10:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "inst-a-1",
+      "file": "inst-a-1.prom",
+      "podUid": "uid-pod-inst-a-1"
+    },
+    {
+      "instance": "inst-a-2",
+      "file": "inst-a-2.prom",
+      "podUid": "uid-pod-inst-a-2"
+    },
+    {
+      "instance": "inst-a-3",
+      "file": "inst-a-3.prom",
+      "podUid": "uid-pod-inst-a-3"
+    }
+  ]
+}

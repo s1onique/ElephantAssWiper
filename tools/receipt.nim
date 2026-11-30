@@ -250,6 +250,22 @@ proc main(): int =
   for path in uncovered:
     problems.add "the tracked qualification input '" & path &
       "' is not covered by the published subject manifest"
+  # The WORKING TREE must not carry an eligible UNTRACKED input.
+  #
+  # The subject covers the TRACKED inputs. An untracked source file may be
+  # consumed by the compilation, and an untracked fixture may be consumed
+  # by the qualification, and neither participates in the published
+  # subject. The execution subject would then DIFFER from the recorded
+  # qualification subject (W0).
+  #
+  # The inputs must therefore be COMMITTED before the subject is
+  # qualified. An untracked input invalidates the subject qualification,
+  # and it is never a smaller digest.
+  let untracked = untrackedSubjectInputs(root)
+  for path in untracked:
+    problems.add "the qualification input '" & path &
+      "' is not tracked by Git and does not participate in the " &
+      "qualification subject"
   if expectedSubject.len > 0 and expectedSubject != subject:
     echo "QUALIFICATION: FAIL"
     echo "  the supplied subject identity does not match the computed one"

@@ -26,6 +26,7 @@ import ./parser_test
 import ./contract_test
 import ./acquisition_test
 import ./identity_test
+import ./empirical_test
 import ./transport_test
 import ./tls_test
 import ./cli_path_test
@@ -44,11 +45,14 @@ proc healthyCluster(): ClusterObservation =
     makeInstance("elephant-3", nodeName = "node-3")],
     currentPrimary = "elephant-1", desired = 3)
 
-proc loadFixture(scenario: string; clusterUid: string):
+proc loadFixture(scenario: string; cluster: ClusterObservation):
                (bool, TelemetryCollection, string) =
   ## Loads one telemetry fixture.
-  loadTelemetryFixture(fixturesRoot() / scenario, clusterUid,
-    "2026-01-01T00:00:00Z", "collection-" & clusterUid)
+  ##
+  ## The fixture is bounded by the topology that the suite observes, so the
+  ## acquisition identity is established explicitly (D-R01).
+  loadTelemetryFixture(fixturesRoot() / scenario, cluster,
+    "2026-01-01T00:00:00Z", "collection-" & cluster.identity.clusterUid)
 
 proc runTelemetryQualification*(): int =
   ## Executes the M1 functional qualification.
@@ -58,8 +62,7 @@ proc runTelemetryQualification*(): int =
 
   # M121 a healthy topology with complete telemetry.
   harness.setCase("telemetry-assessment")
-  let (healthyOk, healthy, healthyErr) = loadFixture("telemetry-healthy",
-    clusterUid)
+  let (healthyOk, healthy, healthyErr) = loadFixture("telemetry-healthy", cluster)
   harness.check("M121", "the healthy telemetry fixture loads", healthyOk,
     healthyErr)
   let healthyAssessment = assessTelemetry(cluster, healthy)
@@ -77,8 +80,7 @@ proc runTelemetryQualification*(): int =
 
   # M122 a ready replica with a substantial replay lag.
   harness.setCase("telemetry-assessment")
-  let (lagOk, lagged, lagErr) = loadFixture("telemetry-slot-retention",
-    clusterUid)
+  let (lagOk, lagged, lagErr) = loadFixture("telemetry-slot-retention", cluster)
   harness.check("M122", "the lagging telemetry fixture loads", lagOk, lagErr)
   let laggedAssessment = assessTelemetry(cluster, lagged)
   harness.check("M122", "the replica lag is reported",
@@ -103,8 +105,7 @@ proc runTelemetryQualification*(): int =
   # never be a CNPG standby: a logical slot belongs to a subscriber
   # (B-R14).
   harness.setCase("telemetry-assessment")
-  let (logicalOk, logical, logicalErr) = loadFixture("telemetry-logical-slot",
-    clusterUid)
+  let (logicalOk, logical, logicalErr) = loadFixture("telemetry-logical-slot", cluster)
   harness.check("M124", "the logical slot fixture loads", logicalOk, logicalErr)
   let logicalAssessment = assessTelemetry(cluster, logical)
   # The retention of the logical slot IS reported.
@@ -135,8 +136,7 @@ proc runTelemetryQualification*(): int =
 
   # M125 archive failures without replica lag.
   harness.setCase("telemetry-assessment")
-  let (archiveOk, archive, archiveErr) = loadFixture("telemetry-archive-failure",
-    clusterUid)
+  let (archiveOk, archive, archiveErr) = loadFixture("telemetry-archive-failure", cluster)
   harness.check("M125", "the archive failure fixture loads", archiveOk,
     archiveErr)
   let archiveAssessment = assessTelemetry(cluster, archive)
@@ -232,6 +232,7 @@ proc runTelemetryQualification*(): int =
   runTransportWitnesses(harness)
   runCliPathWitnesses(harness)
   runIdentityWitnesses(harness)
+  runEmpiricalWitnesses(harness)
 
   let failures = harness.report()
   if failures > 0:

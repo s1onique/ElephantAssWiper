@@ -225,6 +225,43 @@ proc runContractWitnesses*(harness: Harness) =
     noUidAssessment.replicationStatus != hsHealthy,
     "got " & $noUidAssessment.replicationStatus)
 
+  # M145 a DUPLICATE Pod observation cannot substitute for a MISSING Pod.
+  #
+  # The predecessor incremented a coverage counter for every accepted
+  # telemetry instance, and it incremented the counter BEFORE the duplicate
+  # check. A collection that described the SAME Pod twice therefore
+  # satisfied the coverage of a cluster whose other Pods were never
+  # observed (D-R05).
+  harness.setCase("telemetry-identity")
+  var duplicateCollection: TelemetryCollection
+  duplicateCollection.clusterUid = cluster.identity.clusterUid
+  duplicateCollection.collectionId = "c-duplicate"
+  duplicateCollection.observedAt = "2026-01-01T00:00:00Z"
+  duplicateCollection.archiveBackend = abNativeBarman
+  # The SAME Pod is described twice, and the third Pod of the topology is
+  # never described at all.
+  var duplicateInst: InstanceTelemetry
+  duplicateInst.instanceName = "elephant-1"
+  duplicateInst.podUid = "uid-pod-elephant-1"
+  duplicateInst.available = knownFlag(true, TelemetryProvenance(
+    clusterUid: cluster.identity.clusterUid, podUid: "uid-pod-elephant-1",
+    instanceName: "elephant-1", source: "fixture",
+    observedAt: "2026-01-01T00:00:00Z", collectionId: "c-duplicate"))
+  duplicateCollection.instances = @[duplicateInst, duplicateInst]
+  establishTelemetry(duplicateCollection, cluster)
+  let duplicateAssessment = assessTelemetry(cluster, duplicateCollection)
+  harness.check("M145", "a duplicate pod observation is an identity conflict",
+    duplicateAssessment.hasFinding(dfTelemetryIdentityConflict),
+    "the duplicate was not reported")
+  harness.check("M145", "a duplicate pod observation never completes the " &
+    "coverage",
+    not duplicateAssessment.telemetryComplete,
+    "the duplicate completed the coverage")
+  harness.check("M145", "a duplicate pod observation yields no healthy " &
+    "replication",
+    duplicateAssessment.replicationStatus != hsHealthy,
+    "the duplicate yielded a healthy replication")
+
   # M146 the slot owner and the slot consumer are distinct.
   #
   # The predecessor fixture placed the inactive slot in the exposition of

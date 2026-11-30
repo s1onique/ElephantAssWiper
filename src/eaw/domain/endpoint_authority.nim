@@ -97,6 +97,30 @@ proc endpointAuthority*(peer: EndpointPeerEvidence): EndpointAuthority =
     return eaProvisional
   eaEndpointVerified
 
+proc composeEndpointAuthority*(declared: EndpointAuthority;
+                                peer: EndpointPeerEvidence):
+                                EndpointAuthority =
+  ## The authority that BOTH levels of evidence establish together.
+  ##
+  ## The predecessor computed the authority from the PEER evidence alone
+  ## and discarded the authority that the BINDING had already established.
+  ## The authority is therefore a COMPOSITION of two independent facts:
+  ## the declared association with the observed topology, and the identity
+  ## of the HTTP peer (D-R04).
+  ##
+  ## The ladder is MONOTONIC: a lower rung never implies a higher one, and
+  ## the composition never yields a higher authority than its weakest
+  ## input. A provisional declaration stays provisional, and a verified
+  ## peer cannot lift a provisional declaration.
+  if declared == eaProvisional:
+    return eaProvisional
+  let fromPeer = endpointAuthority(peer)
+  if fromPeer == eaProvisional:
+    # The peer was not established. The association remains consistent with
+    # the topology, but it is NOT an authoritative instance identity.
+    return eaTopologyVerified
+  eaEndpointVerified
+
 proc establishesAuthoritativeInstance*(authority: EndpointAuthority): bool =
   ## Whether the authority makes the exposition an authoritative
   ## description of the instance.

@@ -5,8 +5,8 @@
 | Parameter                       | Value                                         |
 | ------------------------------- | --------------------------------------------- |
 | Kubernetes context              | `k3s-infra-test`                              |
-| Kubeconfig                      | `/home/chistyakov/.kube/config` (remote host)  |
-| Access                          | SSH to `192.168.244.202`, read-only `kubectl`   |
+| Kubeconfig                      | a kubeconfig on the REMOTE HOST (path REDACTED)  |
+| Access                          | SSH to the REMOTE HOST (address REDACTED), read-only `kubectl`   |
 | Mutating verbs used             | NONE                                          |
 | PostgreSQL mutations            | NONE                                          |
 | S3 mutations                    | NONE                                          |
@@ -35,29 +35,29 @@ live evidence below confirms that rating.
 
 | Namespace          | Cluster      | Instances | Ready | Phase                    | Primary       |
 | ------------------ | ------------ | --------- | ----- | ------------------------ | ------------- |
-| `pg-confluence`    | `confluence` | 3         | 2     | **Not enough disk space** | `confluence-3` |
-| `pg-events`        | `events`     | 3         | 3     | Cluster in healthy state  | `events-1`    |
-| `pg-grafana`       | `grafana`    | 3         | 3     | Cluster in healthy state  | `grafana-2`   |
-| `pg-ida-lkb-stage` | `ida-lkb-stage` | 3      | 3     | Cluster in healthy state  | `ida-lkb-stage-2` |
-| `pg-ida-lkk-stage` | `ida-lkk-stage` | 3      | 3     | Cluster in healthy state  | `ida-lkk-stage-1` |
-| `pg-jira`          | `jira`       | 3         | 3     | Cluster in healthy state  | `jira-6`      |
-| `pg-myteam`        | `myteam`     | 3         | 3     | Cluster in healthy state  | `myteam-5`    |
-| `pg-stormbpmn`     | `stormbpmn`  | 3         | 3     | Cluster in healthy state  | `stormbpmn-4` |
-| `pg-ultimeta-preprod` | `ultimeta-preprod` | 3 | 3     | Cluster in healthy state  | `ultimeta-preprod-5` |
-| `pg-ultimeta`      | `ultimeta`   | 3         | 3     | Cluster in healthy state  | `ultimeta-1`  |
+| `NS-CONFLUENCE`    | `confluence` | 3         | 2     | **Not enough disk space** | `confluence-3` |
+| `NS-EVENTS`        | `events`     | 3         | 3     | Cluster in healthy state  | `events-1`    |
+| `NS-GRAFANA`       | `grafana`    | 3         | 3     | Cluster in healthy state  | `grafana-2`   |
+| `NS-IDA-A` | `ida-lkb-stage` | 3      | 3     | Cluster in healthy state  | `ida-lkb-stage-2` |
+| `NS-IDA-B` | `ida-lkk-stage` | 3      | 3     | Cluster in healthy state  | `ida-lkk-stage-1` |
+| `NS-JIRA`          | `jira`       | 3         | 3     | Cluster in healthy state  | `jira-6`      |
+| `NS-MYTEAM`        | `myteam`     | 3         | 3     | Cluster in healthy state  | `myteam-5`    |
+| `NS-STORMBPMN`     | `stormbpmn`  | 3         | 3     | Cluster in healthy state  | `stormbpmn-4` |
+| `NS-ULTIMETA-PRE` | `ultimeta-preprod` | 3 | 3     | Cluster in healthy state  | `ultimeta-preprod-5` |
+| `NS-ULTIMETA`      | `ultimeta`   | 3         | 3     | Cluster in healthy state  | `ultimeta-1`  |
 
-The `pg-confluence/confluence` cluster is the ONLY cluster that is not
+The `NS-CONFLUENCE/confluence` cluster is the ONLY cluster that is not
 healthy. It is the candidate for the first live diagnosis.
 
-## The `pg-confluence/confluence` incident
+## The `NS-CONFLUENCE/confluence` incident
 
 ### Topology
 
 | Instance       | Role    | Pod IP        | State                                  |
 | -------------- | ------- | ------------- | -------------------------------------- |
-| `confluence-3` | primary | `10.51.0.181` | **CrashLoopBackOff**, 794 restarts      |
-| `confluence-4` | replica | `10.51.6.44`  | Running                                |
-| `confluence-7` | replica | `10.51.3.212` | Running                                |
+| `confluence-3` | primary | REDACTED | **CrashLoopBackOff**, 794 restarts      |
+| `confluence-4` | replica | REDACTED | Running                                |
+| `confluence-7` | replica | REDACTED | Running                                |
 
 `status.instancesStatus` reports `{"healthy":["confluence-4","confluence-7"],
 "replicating":["confluence-3"]}`.
@@ -72,7 +72,7 @@ healthy. It is the candidate for the first live diagnosis.
 
 ### Primary Lease
 
-**No Lease exists in `pg-confluence`.** The lease list is EMPTY. The
+**No Lease exists in `NS-CONFLUENCE`.** The lease list is EMPTY. The
 primary is therefore established by the `cnpg.io/instanceRole` label and by
 `status.currentPrimary`, and NOT by a Lease. This is the `esMissing`
 evidence state, never an observed lease holder.
@@ -90,7 +90,7 @@ evidence state, never an observed lease holder.
 | `replicationSlots.highAvailability.slotPrefix` | `_cnpg_`                 |
 | `replicationSlots.synchronizeReplicas.enabled` | `true`                        |
 | `replicationSlots.updateInterval`     | `30`                                   |
-| Archive backend                       | `barmanObjectStore` to `s3://pg-jira-backup` |
+| Archive backend                       | `barmanObjectStore` to an object store (bucket REDACTED) |
 | `ContinuousArchiving` condition       | **True**, reason `ContinuousArchivingSuccess` |
 
 ### The actual exporter contract

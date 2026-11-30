@@ -1,0 +1,23 @@
+{
+  "description": "FAITHFUL RECONSTRUCTION of the live CNPG 1.28.1 exposition of the degraded reference cluster NS-CONFLUENCE/confluence, as captured on the surviving standby inst-a-3. The standby exposes the SYNCHRONIZED copy of the high availability slot _cnpg_inst_a_2, the slot is INACTIVE, and the local slot distance is 3.791650812e+10 bytes. The designated primary inst-a-1 refused to start because its volume was exhausted, so the PRIMARY EXPORTER WAS UNAVAILABLE and the state of the primary side slots is UNKNOWN. It preserves the OBSERVED metric identities, the OBSERVED label sets and the OBSERVED measurements. The OMITTED series are the ones that the reconnaissance did not record; no measurement was invented, changed or substituted.",
+  "provenance": "reconstructed",
+  "observedAt": "2026-11-28T10:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "inst-a-1",
+      "file": "inst-a-1.prom",
+      "podUid": "uid-pod-inst-a-1"
+    },
+    {
+      "instance": "inst-a-2",
+      "file": "inst-a-2.prom",
+      "podUid": "uid-pod-inst-a-2"
+    },
+    {
+      "instance": "inst-a-3",
+      "file": "inst-a-3.prom",
+      "podUid": "uid-pod-inst-a-3"
+    }
+  ]
+}

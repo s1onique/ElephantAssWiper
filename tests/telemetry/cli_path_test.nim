@@ -30,6 +30,18 @@ import ../support/registry
 
 var cliServerHandle: SocketHandle
   ## The raw socket handle of the running CLI test server.
+  ##
+  ## The CLI test server is started ONCE and it owns this handle. The
+  ## predecessor closed the MODULE SCOPED handle of the server on the exit
+  ## of its thread, and the module scoped handle was REPLACED by every
+  ## later server of the OTHER test modules that shared the process. The
+  ## exit of the CLI thread therefore closed the LIVE socket of another
+  ## server, and that server accepted on a closed handle. The result was
+  ## an INTERMITTENT SIGSEGV (D-R07).
+  ##
+  ## The handle is therefore NOT closed by the thread. The process owns it
+  ## and releases it when the process ends, and no other server can ever
+  ## name it.
 
 var cliServerThread: Thread[void]
   ## The handle of the running CLI test server thread.
@@ -78,7 +90,10 @@ proc serveCli() {.thread, nimcall, gcsafe.} =
       nativesockets.close(clientHandle)
   except OSError:
     discard
-  nativesockets.close(cliServerHandle)
+  # The server does NOT close the listening handle. The predecessor closed
+  # the module scoped handle here, and the handle of the server that ran
+  # last was closed by the exit of an EARLIER server (D-R07).
+  # The process owns the listening socket and releases it on exit.
 
 proc startCliServer(body: string): (int, bool) =
   ## Starts the loopback CLI test server.
@@ -175,12 +190,17 @@ proc runCliPathWitnesses*(harness: Harness) =
     # open. The qualification would then wait for a pipe that no process
     # closes (R07).
     let cliLog = work / "cli.log"
+    let cliErr = work / "cli.err"
     let shell = findExe("sh")
     var outcome = "the shell executable is not available"
     var exitCode = -1
     var output = ""
     if shell.len > 0:
-      let command = "exec 1>" & cliLog & " 2>&1; exec " & executable &
+      # The STDOUT and the STDERR are captured SEPARATELY. The predecessor
+      # merged them into ONE stream, so a single diagnostic line on the
+      # error stream made the machine readable output unparseable, and the
+      # witness failed intermittently (W2).
+      let command = "exec 1>" & cliLog & " 2>" & cliErr & "; exec " & executable &
         " inspect elephant --fixture " & root / "tests" / "fixtures" /
         "healthy" & " --metrics-config " & config & " --output json"
       let execution = runBoundedProcess(shell, @["-c", command], 60000,
@@ -217,9 +237,11 @@ proc runCliPathWitnesses*(harness: Harness) =
       if rendered.contains("2 GiB") or rendered.contains("2147483648") or
          rendered.contains("2.147483648e+09"):
         carriesTheMetric = true
+      let cliError = if fileExists(cliErr): readFile(cliErr) else: ""
       harness.check("M144", "the reported metrics came from the request",
         carriesTheMetric,
-        "the output does not carry the metric of the request")
+        "the output does not carry the metric of the request; stderr: " &
+          cliError)
       # The exit status agrees with the evidence disposition. The
       # exposition of the fixture is INCOMPLETE for the archive, so the
       # diagnostic is incomplete and the exit status reports it.
@@ -233,14 +255,16 @@ proc runCliPathWitnesses*(harness: Harness) =
   if writeConfig(unboundConfig,
       "http://127.0.0.1:" & $port & "/metrics", "elephant-99", "uid-pod-none"):
     let unboundLog = work / "unbound.log"
+    let unboundErr = work / "unbound.err"
     let shell = findExe("sh")
     if shell.len > 0:
-      let command = "exec 1>" & unboundLog & " 2>&1; exec " & executable &
-        " inspect elephant --fixture " & root / "tests" / "fixtures" /
-        "healthy" & " --metrics-config " & unboundConfig & " --output json"
+      let command = "exec 1>" & unboundLog & " 2>" & unboundErr & "; exec " &
+        executable & " inspect elephant --fixture " & root / "tests" /
+        "fixtures" / "healthy" & " --metrics-config " & unboundConfig &
+        " --output json"
       let execution = runBoundedProcess(shell, @["-c", command], 60000,
         4 * 1024 * 1024, root)
-      let unboundOutput = if fileExists(unboundLog): readFile(unboundLog)
+      let unboundOutput = if fileExists(unboundErr): readFile(unboundErr)
                           else: ""
       harness.check("M144", "an unbound endpoint is reported",
         unboundOutput.contains("does not name an observed instance") or

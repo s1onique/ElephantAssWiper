@@ -317,6 +317,48 @@ proc reconcileSubjectPaths*(root: string; manifest: SubjectManifest):
       missing.add relative
   missing
 
+proc untrackedSubjectInputs*(root: string): seq[string] =
+  ## The ELIGIBLE files that the Git index does not track.
+  ##
+  ## The subject covers the TRACKED qualification inputs. An UNTRACKED
+  ## file that lives under an eligible root is a file that the compiler
+  ## may consume and that the qualification may consume, and it does not
+  ## participate in the subject identity. Such a tree therefore executes
+  ## code that the published subject does not cover (W0).
+  ##
+  ## The result is the list of the untracked paths. A non-empty result
+  ## invalidates the subject qualification: the inputs must be committed
+  ## before the subject is qualified.
+  if not isGitRepository(root):
+    # The explicit, separate, non-Git qualification mode has no notion of
+    # tracking, and therefore no untracked input (B04).
+    return @[]
+  let (records, ok) = gitRecords(root, @["ls-files", "--others",
+    "--exclude-standard", "-z"])
+  if not ok:
+    # The Git command FAILED. That is not an empty listing: the authority
+    # could not be acquired, and the caller must not treat the failure as
+    # a clean tree.
+    return @["the untracked files of the working tree could not be acquired"]
+  var result: seq[string] = @[]
+  for record in records:
+    let relative = record.replace("\\", "/")
+    if relative.len == 0:
+      continue
+    if isExcluded(relative):
+      continue
+    # Only the ELIGIBLE roots participate in the subject. A file outside
+    # them is not a qualification input, and its presence is not a defect
+    # of the subject.
+    var eligible = false
+    for rootDir in SubjectRoots:
+      if relative == rootDir or relative.startsWith(rootDir & "/"):
+        eligible = true
+        break
+    if eligible:
+      result.add relative
+  result
+
 proc `$`*(authority: SubjectAuthority): string =
   case authority
   of saGit: "git"

@@ -37,6 +37,19 @@ type
       ## A valid physical slot retention distance.
     dfInactiveSlotRetainingWal
       ## An inactive slot with a positive retention distance.
+    dfStandbyLocalSlotRetention
+      ## A SYNCHRONIZED STANDBY slot that retains WAL locally.
+      ##
+      ## The operator maintains the synchronized copy of a high
+      ## availability slot on a standby, and no local WAL sender consumes
+      ## it. Such a slot is therefore normally INACTIVE, and an inactive
+      ## standby slot does NOT establish that the designated consumer is
+      ## disconnected. It reports a LOCAL retention condition, and it is
+      ## never a proof of a consumer failure (W2).
+      ##
+      ## The predecessor reported the standby copy exactly like the primary
+      ## slot, so the assessment could not tell a potential consumer
+      ## problem from a local retention condition (W2).
     dfArchiveBacklogObserved
       ## A positive pending archive count.
     dfArchiveFailureObserved

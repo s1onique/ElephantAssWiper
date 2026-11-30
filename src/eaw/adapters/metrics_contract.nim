@@ -59,6 +59,35 @@ const
     ##
     ## SQL derived, from the ``active`` column of the upstream
     ## ``pg_replication_slots`` query (M1-F01).
+  MetricSlotMaxWalKeepSize* = "cnpg_pg_settings_setting"
+    ## The CONFIGURED retention limit of the replication slots.
+    ##
+    ## SQL derived, from the upstream ``pg_settings`` query. The query
+    ## publishes the setting NAME as a LABEL and the setting VALUE as the
+    ## measurement, so the metric is ``cnpg_pg_settings_setting`` and the
+    ## series carries the label ``name="max_slot_wal_keep_size"`` (W1).
+    ##
+    ## The predecessor published ``cnpg_pg_settings_max_slot_wal_keep_size``,
+    ## a name that the DEPLOYED exporter never publishes. The upstream
+    ## exposition of CNPG 1.28.1 derives the metric name from the QUERY and
+    ## the COLUMN, and the column of the setting value is ``setting``.
+    ##
+    ## The setting is expressed in MEGABYTES, and the value ``-1`` means
+    ## that the retention is UNLIMITED.
+  MetricSlotCountMax* = "cnpg_collector_pg_wal"
+    ## The EXPORTER DERIVED bound of the retention of the replication slots.
+    ##
+    ## COLLECTOR derived. The exporter computes it, so the metric carries
+    ## the ``cnpg_collector_`` prefix, and the bound is published through
+    ## the ``value`` label as ``value="slots_max"`` (W1).
+    ##
+    ## The predecessor published ``cnpg_pg_replication_slots_max_count``, a
+    ## name that the DEPLOYED exporter never publishes.
+    ##
+    ## The bound is expressed in WAL SEGMENTS, not in bytes, and the
+    ## exporter publishes it as a NON-FINITE value when the setting
+    ## ``max_slot_wal_keep_size`` is ``-1``. An unavailable bound is never
+    ## a bound of zero (W1).
   MetricReplayDiffBytes* = "cnpg_pg_stat_replication_replay_diff_bytes"
     ## The WAL bytes that a replica has not replayed.
     ##
@@ -74,6 +103,21 @@ const
     ##
     ## SQL derived, from the ``replay_lag_seconds`` column of the upstream
     ## ``pg_stat_replication`` query (M1-F01).
+    ##
+    ## This is the PER-CONNECTION dimension of the primary, and it is NOT
+    ## the LOCAL lag of the instance. The upstream ``pg_replication`` query
+    ## publishes the LOCAL lag separately, as ``cnpg_pg_replication_lag``
+    ## (W1).
+  MetricLocalReplicationLag* = "cnpg_pg_replication_lag"
+    ## The LOCAL replication lag of the instance, in seconds.
+    ##
+    ## SQL derived, from the ``lag`` column of the upstream
+    ## ``pg_replication`` query (W1).
+    ##
+    ## The predecessor had no representation of the local lag at all, so
+    ## the observed gauge was silently absent from the assessment. The
+    ## local lag is an INDEPENDENT observation from the per-connection
+    ## sender dimensions, and it is not derived from them.
   MetricArchivedCount* = "cnpg_pg_stat_archiver_archived_count"
     ## The number of successfully archived WAL segments.
     ##

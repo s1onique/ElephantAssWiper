@@ -127,6 +127,25 @@ proc gateInputFromReceipt*(receipt: JsonNode;
   if not placement.ok:
     for problem in placement.problems:
       input.mandatoryMissing.add("the execution records: " & problem)
+  # The MANDATORY COVERAGE. Record validity, witness placement and
+  # mandatory coverage are THREE DIFFERENT properties: a collection of
+  # individually valid, correctly placed, PASSING records need not contain
+  # every mandatory witness.
+  #
+  # The reconciliation is the CANONICAL one, so that the gate and the
+  # receipt generator apply the SAME rule (D-R02). The predecessor
+  # translated the receipt without it, and a receipt that had every
+  # execution record of one mandatory witness REMOVED passed the gate.
+  var executedIds: seq[string] = @[]
+  for record in records:
+    if record.kind != JObject or not record.hasKey("witness_id"):
+      continue
+    let id = record["witness_id"].getStr
+    if id notin executedIds:
+      executedIds.add(id)
+  let coverage = evaluateCoverage(executedIds)
+  for id in coverage.missing:
+    input.mandatoryMissing.add(id)
   # The MANDATORY SUITES.
   var reportedSuites: seq[string] = @[]
   var recordsBySuite = initTable[string, int]()

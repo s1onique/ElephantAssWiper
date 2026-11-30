@@ -1,0 +1,10 @@
+# FAITHFUL RECONSTRUCTION of the live CNPG 1.28.1 exposition of
+# NS-CONFLUENCE/confluence, instance inst-a-1 (the DESIGNATED PRIMARY).
+#
+# The exporter of the primary was UNAVAILABLE: the instance was in a
+# CrashLoopBackOff with 794 restarts, because the operator refused to
+# start it while its WAL volume was exhausted. The exporter published
+# NOTHING, so the exposition is EMPTY and the state of the primary side
+# slots is UNKNOWN.
+#
+# An empty exposition is never an observed zero.

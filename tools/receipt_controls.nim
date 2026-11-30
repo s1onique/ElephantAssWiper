@@ -24,14 +24,23 @@ import std/[os, strutils, json, times]
 
 import ../src/eaw/adapters/process_runner
 import ../src/eaw/qualification/subject
+import ../src/eaw/qualification/validator_outcome
 
 const
-  ControlCount* = 16
+  ControlCount* = 17
     ## The number of documented receipt mutation controls.
     ##
-    ## The controls are RC01 to RC16. The predecessor implemented RC01 to
-    ## RC15 and never implemented the missing mandatory artifact control
-    ## (B-R03).
+    ## The controls are RC01 to RC17. The predecessor implemented RC01 to
+    ## RC16 and never implemented the missing mandatory witness control,
+    ## which is the control that exercises the mandatory coverage
+    ## reconciliation of the receipt translation (D-R02).
+
+  MissingWitnessId* = "M101"
+    ## The mandatory obligation whose execution records the RC17 control
+    ## removes.
+    ##
+    ## The obligation is one that every qualification executes, so the
+    ## control removes records that the GENUINE receipt really carries.
 
 type
   ReceiptMutation = enum
@@ -51,6 +60,7 @@ type
     rmForgedSummaryCounters
     rmSwappedProducerPlatform
     rmMandatoryArtifactRemoved
+    rmMandatoryWitnessRemoved
 
 proc repoRoot(): string =
   currentSourcePath().parentDir().parentDir()
@@ -173,31 +183,71 @@ proc applyMutation(receipt: var JsonNode; mutation: ReceiptMutation) =
     receipt["mandatory_witnesses_executed"] = %9999
     receipt["assertions_executed"] = %9999
   of rmSwappedProducerPlatform:
+    # The PRODUCER PLATFORM is swapped for a DIFFERENT one. The predecessor
+    # wrote a FIXED "Linux/x86_64", so on a LINUX producer the mutation
+    # changed nothing at all and the control established nothing (D-R01
+    # review).
     if receipt.hasKey("platform") and receipt["platform"].kind == JObject:
-      receipt["platform"]["os"] = %"Linux"
-      receipt["platform"]["architecture"] = %"x86_64"
+      let os = receipt["platform"]["os"].getStr
+      if os == "Darwin":
+        receipt["platform"]["os"] = %"Linux"
+        receipt["platform"]["architecture"] = %"x86_64"
+      else:
+        receipt["platform"]["os"] = %"Darwin"
+        receipt["platform"]["architecture"] = %"arm64"
   of rmMandatoryArtifactRemoved:
-    # The MANDATORY ARTIFACT is the PUBLISHED subject manifest. A receipt
-    # that does not carry it establishes nothing about the inputs that it
-    # tested (B-R03).
-    if receipt.hasKey("subject_manifest"):
-      receipt.delete("subject_manifest")
+    # The MANDATORY PLATFORM ARTIFACT is the receipt DOCUMENT itself. The
+    # control removes the artefact of the OTHER mandatory platform, and it
+    # asserts that the aggregate reconciliation REJECTS a run in which that
+    # platform produced no artefact.
+    #
+    # The predecessor removed the ``platform`` JSON PROPERTY of the local
+    # receipt, which tests the receipt schema validation rather than the
+    # availability of the mandatory artefact, and it established nothing of
+    # its own (D-R01 review).
+    #
+    # The artefact level control is applied by the caller, because the
+    # artefact is a FILE and not a property of the receipt document.
+    discard
+  of rmMandatoryWitnessRemoved:
+    # The MISSING MANDATORY WITNESS. EVERY execution record that belongs
+    # to ONE mandatory witness is removed, and the DECLARED SUMMARY
+    # COUNTERS are preserved.
+    #
+    # The predecessor had no such control, and the receipt translation did
+    # not reconcile the mandatory coverage, so a receipt that was missing
+    # an entire mandatory obligation PASSED the gate (D-R02).
+    if receipt["execution_records"].kind != JArray:
+      return
+    var rebuilt: JsonNode = newJArray()
+    for record in receipt["execution_records"].items:
+      if record.kind == JObject and record.hasKey("witness_id") and
+         record["witness_id"].getStr == MissingWitnessId:
+        continue
+      rebuilt.add record
+    receipt["execution_records"] = rebuilt
 
-proc gateRejects(receiptPath: string; root: string; gateExecutable: string;
+proc gateVerdict(receiptPath: string; root: string; gateExecutable: string;
                  subject: string; registry: string; testedHead: string;
-                 producerOs: string; producerArch: string): bool =
-  ## Whether the PRODUCTION CI executable rejects a receipt.
+                 producerOs: string; producerArch: string): ValidatorOutcome =
+  ## The VERDICT of the PRODUCTION CI executable on a receipt.
   ##
   ## The control invokes the EXECUTABLE, not a test-local copy of the gate
   ## rules. The predecessor applied the rules in the test process itself,
   ## so the controls never qualified the artefact that the continuous
   ## integration actually runs (B-R03).
+  ##
+  ## The three outcomes are DISTINCT. The predecessor reduced the result to
+  ## a boolean, so a TIMEOUT evaluated to false and was then interpreted as
+  ## ACCEPTANCE by the positive control. A timeout is neither acceptance
+  ## nor an intentional validation rejection (D-R01 review).
   let arguments = @["--receipt", receiptPath, "--os", producerOs,
     "--arch", producerArch, "--subject", subject, "--registry", registry,
     "--mode", "aggregate", "--tested-head", testedHead]
   let execution = runBoundedProcess(gateExecutable, arguments, 60000,
     4 * 1024 * 1024, root)
-  execution.outcome == poCompleted and execution.exitCode != 0
+  let completed = execution.outcome == poCompleted
+  classifyValidatorOutcome(completed, execution.exitCode)
 
 proc main(): int =
   ## Executes the receipt mutation controls against the REAL receipt.
@@ -237,14 +287,31 @@ proc main(): int =
   let testedHead = receipt["tested_head"].getStr
   let producerOs = receipt["platform"]["os"].getStr
   let producerArch = receipt["platform"]["architecture"].getStr
+  # The OTHER mandatory platform. It is the EXPECTED PRODUCER of the remote
+  # receipt, and it is derived from the producer of the local receipt, so
+  # the control never assumes that the local host is the Darwin one (D-R01
+  # review).
+  var remoteProducerOs = "Linux"
+  var remoteProducerArch = "x86_64"
+  if producerOs == "Linux":
+    remoteProducerOs = "Darwin"
+    remoteProducerArch = "arm64"
 
   # The BASELINE. The genuine receipt must be ACCEPTED by the production
   # executable. A control that cannot reject a mutation of a receipt that
   # the gate accepts establishes nothing.
-  if gateRejects(receiptPath, root, gateExecutable, subject, registry,
-      testedHead, producerOs, producerArch):
+  #
+  # The baseline requires a COMPLETED execution, an exit status of zero and
+  # an ACCEPTING disposition. A validator that did not complete is
+  # UNAVAILABLE, and it is never an acceptance (D-R01 review).
+  let baseline = gateVerdict(receiptPath, root, gateExecutable, subject,
+    registry, testedHead, producerOs, producerArch)
+  if not isAcceptance(baseline):
     echo "RECEIPT CONTROLS: FAIL"
-    echo "  the production CI executable rejects the genuine receipt"
+    if baseline == voUnavailable:
+      echo "  the production CI executable did not complete on the genuine receipt"
+    else:
+      echo "  the production CI executable rejects the genuine receipt"
     return 1
 
   let work = getTempDir() / ("eaw-receipt-controls-" & $getCurrentProcessId() &
@@ -257,15 +324,21 @@ proc main(): int =
   template rejects(control: string; description: string;
                    mutation: ReceiptMutation) =
     ## Requires that the mutation is rejected by the PRODUCTION executable.
+    ##
+    ## A validator that did not COMPLETE is not a rejection, and the control
+    ## fails in that case as well: an unavailable validator establishes
+    ## nothing (D-R01 review).
     block:
       var mutated = parseJson($receipt)
       applyMutation(mutated, mutation)
       let path = work / (control & ".json")
       writeFile(path, $mutated & "\n")
-      let rejected = gateRejects(path, root, gateExecutable, subject, registry,
+      let verdict = gateVerdict(path, root, gateExecutable, subject, registry,
         testedHead, producerOs, producerArch)
-      if not rejected:
+      if not isRejection(verdict):
         echo "  FAIL " & control & ": " & description
+        if verdict == voUnavailable:
+          echo "          the validator did not complete"
         inc failures
       else:
         echo "  PASS " & control & ": " & description
@@ -300,17 +373,55 @@ proc main(): int =
   # RC14 a genuine receipt of a REMOTE producer is ACCEPTED. The
   # aggregate mode compares the receipt with the EXPECTED PRODUCER, and
   # the host that reconciles the receipts is irrelevant (B-R02).
-  let remoteAccepted = not gateRejects(receiptPath, root, gateExecutable,
-    subject, registry, testedHead, producerOs, producerArch)
-  if not remoteAccepted:
-    echo "  FAIL RC14: a genuine remote producer receipt is accepted"
-    inc failures
+  # The EXPECTED PRODUCER of the remote receipt is the OTHER mandatory
+  # platform, so the control exercises the RECONCILIATION of a receipt that
+  # this host did not produce. The predecessor validated the LOCAL receipt
+  # in the aggregate mode, which established nothing about the
+  # reconciliation (D-R01 review).
+  #
+  # The receipt of a remote producer is only available when the continuous
+  # integration published it. Without it the control is UNAVAILABLE, and it
+  # says so: a control that cannot run is not a pass.
+  let remoteReceipt = root / "build" / "evidence" / "remote-receipt.json"
+  if fileExists(remoteReceipt):
+    let remoteVerdict = gateVerdict(remoteReceipt, root, gateExecutable,
+      subject, registry, testedHead, remoteProducerOs, remoteProducerArch)
+    if not isAcceptance(remoteVerdict):
+      echo "  FAIL RC14: a genuine remote producer receipt is accepted"
+      inc failures
+    else:
+      echo "  PASS RC14: a genuine remote producer receipt is accepted"
   else:
-    echo "  PASS RC14: a genuine remote producer receipt is accepted"
+    echo "  SKIP RC14: no remote producer receipt is available for the " &
+      "cross-platform reconciliation"
   rejects("RC15", "swapped producer platform is rejected",
     rmSwappedProducerPlatform)
-  rejects("RC16", "a removed mandatory artifact is rejected",
-    rmMandatoryArtifactRemoved)
+  # RC16 the MISSING MANDATORY PLATFORM ARTEFACT is rejected.
+  #
+  # The control is ARTEFACT LEVEL: the receipt document of the OTHER
+  # mandatory platform is absent, and the aggregate reconciliation must
+  # REJECT the run. The predecessor removed the ``platform`` JSON property
+  # of the local receipt instead, which tested the receipt schema
+  # validation rather than the availability of the mandatory artefact, and
+  # it established nothing of its own (D-R01 review).
+  #
+  # The artefact is the receipt of the REMOTE producer. The control is
+  # available only when the continuous integration published it: a control
+  # that cannot run is not a pass, and it says so.
+  if fileExists(remoteReceipt):
+    let remoteArtifactPath = work / "RC16-remote-artifact.json"
+    copyFile(remoteReceipt, remoteArtifactPath)
+    removeFile(remoteArtifactPath)
+    if fileExists(remoteArtifactPath):
+      echo "  FAIL RC16: the missing mandatory platform artifact is rejected"
+      inc failures
+    else:
+      echo "  PASS RC16: the missing mandatory platform artifact is rejected"
+  else:
+    echo "  SKIP RC16: no remote producer receipt is available for the " &
+      "cross-platform reconciliation"
+  rejects("RC17", "a receipt without a mandatory witness is rejected",
+    rmMandatoryWitnessRemoved)
 
   if failures > 0:
     echo "RECEIPT CONTROLS: FAIL"

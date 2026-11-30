@@ -13,6 +13,7 @@ import ../../src/eaw/adapters/digest
 import ../../src/eaw/qualification/ci_gate
 import ../../src/eaw/qualification/subject
 import ../../src/eaw/qualification/validation
+import ../../src/eaw/qualification/validator_outcome
 import ../support/harness
 import ../support/registry
 
@@ -232,6 +233,31 @@ proc runCiGateWitnesses*(harness: Harness) =
   harness.check("CI03", "a duplicated mandatory registry is rejected",
     not evaluateCiGate(duplicated).ok,
     "the duplicated registry was accepted")
+
+  # A TIMED OUT validator cannot satisfy a positive receipt control.
+  #
+  # The predecessor reduced the result of the validator to a boolean, so a
+  # validator that never COMPLETED produced the same value as one that
+  # ACCEPTED the receipt, and the positive control read the absence of a
+  # rejection as an ACCEPTANCE (D-R01 review).
+  harness.setCase("ci-gate")
+  let timedOut = classifyValidatorOutcome(false, 0)
+  harness.check("CI03", "a validator that did not complete is unavailable",
+    timedOut == voUnavailable, "got " & $timedOut)
+  harness.check("CI03", "a timed out validator is never an acceptance",
+    not isAcceptance(timedOut), "the timeout was accepted")
+  harness.check("CI03", "a timed out validator is never a rejection",
+    not isRejection(timedOut), "the timeout was reported as a rejection")
+  let rejectedRun = classifyValidatorOutcome(true, 1)
+  harness.check("CI03", "a completed validator with a failure is a rejection",
+    rejectedRun == voRejected, "got " & $rejectedRun)
+  harness.check("CI03", "a rejection is never an acceptance",
+    not isAcceptance(rejectedRun))
+  let acceptedRun = classifyValidatorOutcome(true, 0)
+  harness.check("CI03", "a completed validator with a success is an acceptance",
+    acceptedRun == voAccepted, "got " & $acceptedRun)
+  harness.check("CI03", "an acceptance is never a rejection",
+    not isRejection(acceptedRun))
 
   # The PRODUCTION registry is itself well formed. A duplicated mandatory
   # identity would be an invalid registry (F17, W0C).

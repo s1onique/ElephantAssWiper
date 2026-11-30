@@ -313,7 +313,8 @@ proc acquireTelemetryOverHttp*(endpoints: seq[EndpointBinding];
                                clusterUid: string; observedAt: string;
                                collectionId: string;
                                configuration: ClusterConfiguration;
-                               podAddresses: seq[(string, string)] = @[]):
+                               podAddresses: seq[(string, string)] = @[];
+                               currentPrimary: string = ""):
                                (TelemetryCollection, seq[string]) =
   ## Acquires the telemetry of ONE cluster over HTTP.
   ##
@@ -330,6 +331,12 @@ proc acquireTelemetryOverHttp*(endpoints: seq[EndpointBinding];
   ## the HTTP PEER to a specific Pod. An endpoint whose peer was not
   ## established remains PROVISIONAL, and its exposition never becomes an
   ## authoritative description of the declared instance (B-R04).
+  ##
+  ## The ``currentPrimary`` is the PRIMARY that the OBSERVED topology
+  ## reports. The primary side samples are accepted only from a reporter
+  ## that is AUTHORITATIVE and that AGREES with it, so that a provisional
+  ## exporter can never contribute sender measurements to an otherwise
+  ## authoritative standby (D-R03).
   var collection: TelemetryCollection
   collection.clusterUid = clusterUid
   collection.collectionId = collectionId
@@ -386,8 +393,8 @@ proc acquireTelemetryOverHttp*(endpoints: seq[EndpointBinding];
       peerEvidence.peerAddress.len > 0 and
       peerEvidence.podAddress.len > 0 and
       peerEvidence.peerAddress == peerEvidence.podAddress
-    let authority = endpointAuthority(peerEvidence)
-    if authority != eaEndpointVerified:
+    let authority = composeEndpointAuthority(binding.authority, peerEvidence)
+    if not establishesAuthoritativeInstance(authority):
       # The endpoint association is NOT established. The exposition is
       # PROVISIONAL: it is still collected, and the problem is reported,
       # but it never establishes an authoritative instance identity
@@ -401,11 +408,46 @@ proc acquireTelemetryOverHttp*(endpoints: seq[EndpointBinding];
     collection.instances.add(inst)
     # The exposition of the PRIMARY is the one that carries the sender
     # dimensions: it is the instance that is NOT in recovery.
+    #
+    # The reporter must ALSO be AUTHORITATIVE. The predecessor selected the
+    # primary side samples from the exposition alone, so a PROVISIONAL
+    # exporter could contribute sender measurements to an otherwise
+    # authoritative standby (D-R03).
+    #
+    # The reporter must AGREE with the topology's CURRENT PRIMARY, and the
+    # CURRENT PRIMARY must be ESTABLISHED. The predecessor accepted any
+    # authoritative reporter that reported ``in_recovery=0`` while the
+    # primary was UNKNOWN, so an unestablished topology authorized a
+    # primary-side attribution (D-R03).
+    #
+    # A COMPETING report is REJECTED, not resolved by taking the first. Two
+    # authoritative exporters that both report ``in_recovery=0`` are an
+    # ambiguous primary, and the sender dimensions of an ambiguous primary
+    # are not authoritative evidence.
     if httpResult.parsed.samples.len > 0 and inst.inRecovery.isKnown and
-       not inst.inRecovery.value:
-      primarySamples = httpResult.parsed.samples
-      reportingInstanceName = inst.instanceName
-      reportingPodUid = inst.podUid
+       not inst.inRecovery.value and
+       establishesAuthoritativeInstance(authority) and
+       currentPrimary.len > 0:
+      if currentPrimary == inst.instanceName:
+        if reportingInstanceName.len == 0:
+          primarySamples = httpResult.parsed.samples
+          reportingInstanceName = inst.instanceName
+          reportingPodUid = inst.podUid
+        elif reportingInstanceName != inst.instanceName:
+          # Two DIFFERENT authoritative exporters both claim to be the
+          # primary that the topology established. The claim is AMBIGUOUS,
+          # and the sender dimensions are therefore not authoritative.
+          problems.add "two authoritative exporters claim the primary that " &
+            "the observed topology established, and the sender dimensions " &
+            "are therefore ambiguous"
+          primarySamples = @[]
+          reportingInstanceName = ""
+          reportingPodUid = ""
+      else:
+        # This exporter reports a primary role, but the observed topology
+        # established a DIFFERENT primary. The report does not agree with
+        # the topology, and it never contributes sender dimensions.
+        discard
   # The collection is finalized by the SHARED finalization, exactly like
   # the offline fixture path. The two paths therefore differ only in
   # their provenance (B-R08).

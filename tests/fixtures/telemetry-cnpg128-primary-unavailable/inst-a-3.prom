@@ -1,0 +1,22 @@
+# SYNTHETIC SCENARIO. It is NOT a capture and NOT a reconstruction of an
+# observed exposition.
+#
+# The scenario exercises a standby whose receiver is down, so that a zero
+# lag gauge does not establish freshness, while the designated primary
+# exposes no slot at all.
+cnpg_collector_up{cluster="cluster-a"} 1
+cnpg_collector_postgres_version{cluster="cluster-a",full="16.4"} 16.4
+cnpg_pg_replication_in_recovery 1
+cnpg_pg_replication_is_wal_receiver_up 0
+cnpg_pg_replication_lag 0
+cnpg_pg_replication_streaming_replicas 0
+cnpg_pg_replication_slots_pg_wal_lsn_diff{database="",slot_name="_cnpg_inst_a_2",slot_type="physical"} 3.791650812e+10
+cnpg_pg_replication_slots_active{database="",slot_name="_cnpg_inst_a_2",slot_type="physical"} 0
+cnpg_collector_pg_wal{value="count"} 2260
+cnpg_collector_pg_wal{value="size"} 3.791650816e+10
+cnpg_collector_pg_wal{value="slots_max"} NaN
+cnpg_collector_pg_wal{value="volume_max"} NaN
+cnpg_collector_pg_wal{value="volume_size"} NaN
+cnpg_collector_pg_wal_archive_status{value="done"} 2260
+cnpg_collector_pg_wal_archive_status{value="ready"} 0
+cnpg_pg_settings_setting{name="max_slot_wal_keep_size"} -1

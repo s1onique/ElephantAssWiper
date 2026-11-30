@@ -25,6 +25,7 @@ import ./assessment
 import ./endpoint_authority
 import ./acquisition_identity
 import ./acquisition_findings
+import ./telemetry_coverage
 
 export DiagnosticFinding, FindingSeverity, DiagnosticPolicy, DiagnosticDetail, DiagnosticAssessment
 
@@ -123,14 +124,10 @@ proc assessTelemetry*(cluster: ClusterObservation;
   var replicationComplete = true
   var archiveComplete = true
   var storageComplete = true
-  var boundInstances = 0
   # The instances whose replication lag was reported above the threshold.
   # A slot that retains the WAL of such an instance is a SYMPTOM of the
   # lag, not an independent retention mechanism (M1-F07, W4).
   var laggingReplicas: seq[string] = @[]
-  # The number of instances that the topology expects. The telemetry must
-  # cover them, otherwise the evidence is incomplete (M1-F07).
-  var expectedInstances = cluster.instances.len
 
   # The identity of the acquisition. When the topology CHANGED during the
   # acquisition, the collection describes an INTERMEDIATE state that was
@@ -239,12 +236,12 @@ proc assessTelemetry*(cluster: ClusterObservation;
       storageComplete = false
       continue
 
-    # The ENDPOINT AUTHORITY. A PROVISIONAL endpoint produced a DECLARED
-    # association that nothing corroborated: the HTTP peer was never
-    # established to be the observed Pod. The exposition therefore does not
-    # authoritatively describe the instance, and it never establishes an
-    # authoritative replica identity (B-R04).
-    if isProvisional(inst.endpointAuthority):
+    # The ENDPOINT AUTHORITY. The authority must be POSITIVELY
+    # ESTABLISHED: a topology verified endpoint is CONSISTENT with the
+    # topology, but the HTTP peer was never established to be the observed
+    # Pod, so the exposition does not authoritatively describe the instance
+    # (B-R04, D-R04).
+    if not establishesAuthoritativeInstance(inst.endpointAuthority):
       result.findings.add(DiagnosticDetail(
         finding: dfTelemetryIdentityConflict,
         severity: fsIncomplete,
@@ -257,7 +254,6 @@ proc assessTelemetry*(cluster: ClusterObservation;
       storageComplete = false
       continue
 
-    inc boundInstances
     # The instance is AUTHORITATIVE: it is bound to a uniquely owned
     # instance of the observed topology, and its exporter answered.
     #
@@ -384,7 +380,13 @@ proc assessTelemetry*(cluster: ClusterObservation;
   # The expected instances must be covered. A topology instance that the
   # telemetry does not describe leaves the replication evidence incomplete:
   # a missing replica is not an absent finding (M1-F07, W4).
-  if boundInstances < expectedInstances:
+  #
+  # The coverage is decided by SET EQUALITY against the OBSERVED Pod UIDs
+  # of the owned instances. The predecessor incremented a counter for every
+  # accepted instance, and the counter was incremented BEFORE the duplicate
+  # check, so the claimed set-equality invariant was never implemented
+  # end-to-end (D-R05).
+  if not coverageIsComplete(cluster, authoritativePodUids):
     incomplete = true
     replicationComplete = false
     archiveComplete = false
@@ -392,8 +394,7 @@ proc assessTelemetry*(cluster: ClusterObservation;
     result.findings.add(DiagnosticDetail(
       finding: dfTelemetryIncomplete,
       severity: fsIncomplete,
-      detail: "the telemetry covers " & $boundInstances & " of " &
-        $expectedInstances & " observed instances"))
+      detail: coverageDetail(cluster, authoritativePodUids)))
 
   if incomplete:
     result.findings.add(DiagnosticDetail(
@@ -444,6 +445,7 @@ proc `$`*(finding: DiagnosticFinding): string =
   of dfReplicationDisconnected: "REPLICATION_DISCONNECTED"
   of dfSlotRetentionObserved: "SLOT_RETENTION_OBSERVED"
   of dfInactiveSlotRetainingWal: "INACTIVE_SLOT_RETAINING_WAL"
+  of dfStandbyLocalSlotRetention: "STANDBY_LOCAL_SLOT_RETENTION"
   of dfArchiveBacklogObserved: "ARCHIVE_BACKLOG_OBSERVED"
   of dfArchiveFailureObserved: "ARCHIVE_FAILURE_OBSERVED"
   of dfWalStoragePressure: "WAL_STORAGE_PRESSURE"

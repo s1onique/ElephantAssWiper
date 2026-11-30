@@ -267,6 +267,11 @@ jobs:
           # The gate rules are the PRODUCTION rules. The workflow never
           # interprets the qualification with its own logic (R04, R05).
           make ci-gate
+          # The RECEIPT CONTROLS run against the GENUINE receipt that this
+          # job produced. The controls are MANDATORY: a workflow that
+          # generates a receipt and never qualifies it establishes nothing
+          # about the receipt (D-R01 review).
+          make check-receipt
           # The EXPECTED subject identity is computed by the CANONICAL
           # production subject implementation, INDEPENDENTLY of the
           # receipt. The predecessor read the expected subject OUT of the
@@ -539,3 +544,48 @@ jobs:
             echo "the platform $platform reconciled"
           done
           echo "AGGREGATE: PASS"
+
+      - name: Publish the remote producer receipt for the receipt controls
+        env:
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+          GITHUB_RUN_ATTEMPT_VALUE: ${{ github.run_attempt }}
+        run: |
+          set -eu
+          # The RECEIPT CONTROLS include RC14, which requires the receipt of
+          # a REAL remote producer, and RC16, which requires the ARTEFACT
+          # level absence of that receipt. Without this step both controls
+          # were SKIPPED, and a skipped control is not a passing control
+          # (D-R01 review).
+          #
+          # The remote receipt is the receipt of the OTHER mandatory
+          # platform. The aggregate host is Linux, so the remote producer is
+          # the Darwin one.
+          mkdir -p build/evidence
+          remote="build/platforms/eaw-qualification-darwin-arm64-${GITHUB_SHA_VALUE}-${GITHUB_RUN_ATTEMPT_VALUE}/receipt.json"
+          if [ ! -f "$remote" ]; then
+            echo "the remote producer published no qualification receipt"
+            exit 1
+          fi
+          cp "$remote" build/evidence/remote-receipt.json
+          echo "the remote producer receipt is published for the receipt controls"
+
+      - name: Execute the receipt controls in the aggregate mode
+        env:
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+        run: |
+          set -eu
+          # The RECEIPT CONTROLS are MANDATORY in the aggregate mode. They
+          # mutate the GENUINE receipts that the mandatory platforms
+          # produced, and they invoke the PRODUCTION CI executable to do
+          # it.
+          #
+          # The controls are executed HERE, in the aggregate job, because
+          # only the aggregate job holds the receipts of BOTH mandatory
+          # platforms. RC14 requires the receipt of a real remote producer,
+          # and RC16 requires the artefact level absence of that receipt.
+          #
+          # The local receipt of the aggregate host is the Linux one. The
+          # remote receipt is the Darwin one, and it is the EXPECTED
+          # PRODUCER of the remote control.
+          make receipt
+          ./bin/receipt_controls

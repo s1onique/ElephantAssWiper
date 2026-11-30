@@ -19,6 +19,7 @@ import ./observation
 import ./archive_backend
 import ./acquisition_identity
 import ./endpoint_authority
+import ./slot_retention
 
 type
   TelemetryProvenance* = object
@@ -140,16 +141,35 @@ type
     active*: ObservedFlag
       ## Whether the slot is active.
     retentionDistance*: ObservedBytes
-      ## The logical WAL bytes retained by the slot position.
+      ## The nonnegative retention ESTIMATE of the slot.
       ##
-      ## This is a DISTINCT fact from the physical WAL occupancy of the
-      ## volume. A slot can retain WAL that the volume does not hold, and
-      ## the volume can hold WAL that no slot retains (W4, M117).
+      ## The estimate is DERIVED from the SIGNED distance that the
+      ## exporter published. The signed measurement itself is carried by
+      ## ``retentionSigned``, and it is never replaced by the estimate
+      ## (W1).
+    retentionSigned*: ObservedSignedBytes
+      ## The SIGNED slot distance that the exporter published.
+      ##
+      ## The distance is the result of ``pg_wal_lsn_diff`` and it is
+      ## SIGNED. A negative distance is a valid observation: it means that
+      ## the slot is ahead of the reported LSN (W1).
     consumerPodUid*: ObservedIdentity
       ## The identity of the consumer of the slot, when it could be
       ## established (M1-F06).
     managed*: ObservedFlag
       ## Whether the slot is a MANAGED slot of the operator (M1-F06).
+    relationship*: SlotRelationship
+      ## The RELATIONSHIP that the slot has with the instance that
+      ## exposes it (W2).
+      ##
+      ## The relationship distinguishes the PRIMARY high availability slot
+      ## from the SYNCHRONIZED standby copy. An inactive standby copy does
+      ## NOT imply that the designated consumer is disconnected, and the
+      ## relationship is what makes that distinction observable.
+      ##
+      ## The relationship is STRUCTURED evidence, and it is kept INDEPENDENT
+      ## of the retention reporting: the local retention condition is
+      ## reported on its own terms.
 
   WalStorage* = object
     ## The WAL storage facts of ONE observed instance.
@@ -219,6 +239,17 @@ type
       ## The WAL durability progress of the instance.
     replayLag*: ObservedSeconds
       ## The WAL application progress of the instance.
+    localReplicationLag*: ObservedSeconds
+      ## The LOCAL replication lag of the instance, in seconds.
+      ##
+      ## The local lag is published by the upstream ``pg_replication``
+      ## query as ``cnpg_pg_replication_lag``. It is an INDEPENDENT
+      ## observation from the per-connection sender dimensions of the
+      ## primary, and it is never derived from them (W1).
+      ##
+      ## A local lag of zero is a REPORTED GAUGE. It is not proof of
+      ## freshness, and in the presence of a receiver that is down it
+      ## establishes nothing at all.
     replayLagBytes*: ObservedBytes
       ## The WAL bytes that the instance has not yet replayed.
     flushLagBytes*: ObservedBytes
@@ -229,6 +260,18 @@ type
       ## The WAL bytes that the primary has not yet sent.
     slots*: seq[SlotTelemetry]
       ## The replication slots observed on the instance.
+    slotRetentionLimit*: SlotRetentionLimit
+      ## The CONFIGURED retention limit of the replication slots.
+      ##
+      ## The limit is a CONFIGURATION fact. An unlimited limit establishes
+      ## no retention and no pressure, and it is never reported as one
+      ## (W1).
+    slotCapacityBytes*: ObservedBytes
+      ## The EXPORTER DERIVED bound of the number of slots.
+      ##
+      ## The bound is unavailable when the exporter publishes it as a
+      ## non-finite value. An unavailable bound is not a bound of zero
+      ## (W1).
     walStorage*: WalStorage
       ## The WAL storage facts of the instance.
     pendingArchiveCount*: ObservedCount

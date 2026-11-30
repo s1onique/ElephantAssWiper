@@ -114,9 +114,9 @@ simulation is NOT a remote qualification.
 
 | Parameter                       | Value                                                    |
 | ------------------------------- | -------------------------------------------------------- |
-| `AUTHORIZED_KUBERNETES_CONTEXT` | `k3s-infra-test`                                         |
+| `AUTHORIZED_KUBERNETES_CONTEXT` | the authorized context (name REDACTED)                                         |
 | `OBSERVED_CNPG_VERSION`         | `1.28.1` (commit `1ecc48340`)                             |
-| `LIVE_EXPORTER_CAPTURES`        | 4 observations of `pg-confluence/confluence`, 1 of `pg-events/events` |
+| `LIVE_EXPORTER_CAPTURES`        | 4 observations of `NS-CONFLUENCE/confluence`, 1 of `NS-EVENTS/events` |
 | `METRIC_CONTRACT_DISCREPANCIES` | 5, all recorded in the live reconnaissance evidence       |
 | `KUBERNETES_MUTATIONS`          | **0**                                                     |
 | `POSTGRESQL_MUTATIONS`          | **0**                                                     |

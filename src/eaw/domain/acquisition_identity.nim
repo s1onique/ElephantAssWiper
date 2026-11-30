@@ -35,6 +35,32 @@ type
     ##  * ``avUnavailable``    the second observation FAILED, or the
     ##                          cluster disappeared.
     ##  * ``avUnobserved``     the second observation was NEVER PERFORMED.
+    ##
+    ## The ORDER of the states is part of the CONTRACT. The FIRST state is
+    ## the DEFAULT of a default constructed identity, and the default MUST
+    ## NOT be an established one. An ordinary Nim enum defaults to its
+    ## first value, so ``avEstablished`` as the first value made every
+    ## default constructed identity an ESTABLISHED acquisition, and the
+    ## default was therefore indistinguishable from positive evidence
+    ## (D-R01).
+    avUnobserved
+      ## The second observation was never performed, or the identity was
+      ## never established.
+      ##
+      ## This is the DEFAULT state of a default constructed identity. A
+      ## default constructed identity carries NO acquisition authority, and
+      ## it must never be reported as an established acquisition (D-R01).
+    avUnavailable
+      ## The second observation could not be made.
+      ##
+      ## The acquisition cannot be bounded by a before and an after
+      ## observation, so the identity of the round is NOT established.
+    avConflicting
+      ## The observations disagree.
+      ##
+      ## A replaced Pod, a changed primary and a changed cluster identity
+      ## are all CONFLICTING evidence: the collection describes an
+      ## intermediate state that was never observed as a whole.
     avEstablished
       ## Both observations were made and the identities are consistent.
       ##
@@ -42,23 +68,6 @@ type
       ## acquisition describes a topology that was observed at its start
       ## and at its end, and it never proves that the topology did not
       ## change in between.
-    avConflicting
-      ## The observations disagree.
-      ##
-      ## A replaced Pod, a changed primary and a changed cluster identity
-      ## are all CONFLICTING evidence: the collection describes an
-      ## intermediate state that was never observed as a whole.
-    avUnavailable
-      ## The second observation could not be made.
-      ##
-      ## The acquisition cannot be bounded by a before and an after
-      ## observation, so the identity of the round is NOT established.
-    avUnobserved
-      ## The second observation was never performed.
-      ##
-      ## An acquisition that was never bounded by a second observation has
-      ## NO acquisition identity at all. It is not a healthy acquisition
-      ## (B-R05).
 
   TopologySnapshot* = object
     ## The identity of the observed topology at ONE moment.
@@ -116,6 +125,22 @@ proc snapshotOf*(cluster: ClusterObservation): TopologySnapshot =
   if cluster.currentPrimary.isKnown:
     result.primary = cluster.currentPrimary.value
 
+proc identitiesPresent(before: TopologySnapshot; after: TopologySnapshot): bool =
+  ## Whether BOTH observations carry a POSITIVE identity.
+  ##
+  ## The cluster identity and every Pod identity must be present on both
+  ## sides. A missing identity is not equal to a missing identity, so the
+  ## comparison of two absent identities established a round that was
+  ## never identified (D-R01).
+  if before.clusterUid.len == 0 or after.clusterUid.len == 0:
+    return false
+  if before.podUids.len != after.podUids.len:
+    return false
+  for index in 0 ..< before.podUids.len:
+    if before.podUids[index].len == 0 or after.podUids[index].len == 0:
+      return false
+  true
+
 proc establishAcquisitionIdentity*(before: ClusterObservation;
                                   after: ClusterObservation):
                                   AcquisitionIdentity =
@@ -158,6 +183,18 @@ proc establishAcquisitionIdentity*(before: ClusterObservation;
   # The validity. Both observations were made, so the round is either
   # ESTABLISHED or CONFLICTING (B-R05).
   result.validity = if result.topologyChanged: avConflicting else: avEstablished
+  # The POSITIVE EVIDENCE of the identity. An UNEQUAL pair of identities is
+  # a conflict, but a MISSING identity is not a conflict: it is an
+  # observation that never established anything.
+  #
+  # The cluster identity and every Pod identity must be PRESENT on BOTH
+  # sides. A missing identity is never equal to a missing identity, so the
+  # comparison alone accepted two absent identities as an ESTABLISHED
+  # acquisition (D-R01).
+  if not identitiesPresent(result.before, result.after):
+    # The round cannot be bounded by two IDENTIFIED observations, so it
+    # carries no acquisition authority.
+    result.validity = avUnavailable
 
 proc unobservedAcquisitionIdentity*(): AcquisitionIdentity =
   ## The identity of an acquisition that was NEVER BOUNDED by a second

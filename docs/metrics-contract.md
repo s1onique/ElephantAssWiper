@@ -290,7 +290,180 @@ default exporter does not expose. EAW therefore reports it as
 WAL receiver: a standby that is still restoring an archive also runs a WAL
 receiver once it reaches the consistency point.
 
-## The archive backend authority
+## The empirical corrections of the live reconnaissance
+
+The live reconnaissance of the CNPG 1.28.1 environment established five
+discrepancies between the offline fixtures and the DEPLOYED exporter. The
+offline fixtures were derived from the operator documentation of a DIFFERENT
+release, and the deployed exporter behaves differently.
+
+The corrections below are the authority for the deployed environment. They
+are qualified by the empirical fixtures under
+`tests/fixtures/telemetry-cnpg128-*/`, which are RECONSTRUCTED from the
+observed exposition and are labelled as such in their manifest.
+
+| Observation | Deployed value | Required interpretation |
+| ----------- | -------------- | ----------------------- |
+| `cnpg_collector_pg_wal{value="volume_size"}` | `NaN` | the storage capacity is UNAVAILABLE |
+| `cnpg_collector_pg_wal{value="volume_max"}` | `NaN` | the storage capacity is UNAVAILABLE |
+| `cnpg_collector_pg_wal{value="slots_max"}` | `NaN` | the exporter derived slot bound is UNAVAILABLE |
+| `cnpg_pg_replication_slots_pg_wal_lsn_diff` | `-160` | a SIGNED distance, not a positive retention |
+| `cnpg_pg_settings_setting{name="max_slot_wal_keep_size"}` | `-1` | the configured slot retention is UNLIMITED |
+| `cnpg_pg_replication_lag` | `0` with the receiver down | a reported gauge, NOT proof of freshness |
+
+A `NaN` capacity is UNAVAILABLE and never an observed zero. The exporter
+published the value because it could not DERIVE the capacity, and the
+storage assessment therefore has no capacity to rely on.
+
+A negative slot distance is a VALID observation. The upstream expression is
+`pg_wal_lsn_diff(...)`, which is SIGNED, and a negative result means that
+the slot is ahead of the reported LSN. EAW retains the SIGNED measurement
+and derives the nonnegative retention estimate SEPARATELY. The signed
+measurement never passes through the generic unsigned byte parser.
+
+A `replication_lag` gauge of zero is a REPORTED GAUGE. It is not proof of
+freshness, and it is never proof of freshness in the presence of a
+downstream receiver: the receiver state is the authoritative evidence of
+the connection.
+
+`max_slot_wal_keep_size = -1` is a CONFIGURATION fact. It establishes that
+the slots may retain WAL without an upper bound, and it establishes neither
+a retention nor a storage pressure.
+
+### The upstream authority of the metric identities
+
+The identities above are not EAW's invention and not the invention of a
+fixture. They are the identities that the operator itself publishes, and
+they are derived from the upstream source of the pinned release
+`v1.28.1` (operator commit `1ecc48340`).
+
+The upstream exporter derives a user defined metric as
+`cnpg_<query>_<column>`, and it publishes its own metrics with the
+`cnpg_collector_` prefix. The published monitoring configuration of the
+release defines:
+
+| Upstream query | Published columns | Resulting metric identity |
+| -------------- | ----------------- | ------------------------ |
+| `pg_settings` | `name` (LABEL), `setting` (GAUGE) | `cnpg_pg_settings_setting{name="..."}` |
+| `pg_replication` | `lag`, `in_recovery`, `is_wal_receiver_up`, `streaming_replicas` | `cnpg_pg_replication_lag` |
+| `pg_replication_slots` | `slot_name`, `slot_type`, `database`, `active`, `pg_wal_lsn_diff` | `cnpg_pg_replication_slots_pg_wal_lsn_diff` |
+| `pg_stat_replication` | `replay_lag_seconds`, `replay_diff_bytes`, `flush_diff_bytes` | `cnpg_pg_stat_replication_replay_lag_seconds` |
+
+The `slots_max` bound is NOT a query derived metric. The upstream collector
+computes it and publishes it through the `value` label of
+`cnpg_collector_pg_wal`, as `value="slots_max"`. The collector publishes it
+as a NON-FINITE value when the setting `max_slot_wal_keep_size` is `-1`,
+and it expresses the bound in WAL SEGMENTS.
+
+The `pg_replication_lag` gauge and the
+`cnpg_pg_stat_replication_replay_lag_seconds` series are DIFFERENT
+measurements. The first is the LOCAL lag of the instance; the second is the
+per-connection lag that the primary publishes for each streaming standby.
+EAW keeps them separate.
+
+The physical slots of the operator carry an EMPTY `database` label, because
+a physical replication slot is not associated with a particular database.
+
+### The correction of the invented identities
+
+An earlier revision of EAW published three metric identities that the
+DEPLOYED exporter never produces:
+
+| Invented identity | The published identity |
+| ----------------- | ---------------------- |
+| `cnpg_pg_settings_max_slot_wal_keep_size` | `cnpg_pg_settings_setting{name="max_slot_wal_keep_size"}` |
+| `cnpg_pg_replication_slots_max_count` | `cnpg_collector_pg_wal{value="slots_max"}` |
+| `cnpg_pg_stat_replication_replay_lag_seconds` as the LOCAL lag | `cnpg_pg_replication_lag` |
+
+The fixtures were then rewritten to match the INVENTED names, so the
+implementation and the fixtures agreed with each other and NOT with the
+exporter. That is precisely the failure that an empirical regression
+fixture must prevent. The empirical witnesses now pin the published
+identities, and they FAIL when an invented identity returns.
+
+## The correction of the reconnaissance interpretation
+
+The reconnaissance report attributed the observed slot distance and the
+observed retention to the PRIMARY. The exporter evidence came from the
+STANDBY `inst-a-3`, and the slot `_cnpg_inst_a_2` is the SYNCHRONIZED
+copy that the operator maintains on a standby for a potential future
+promotion.
+
+CloudNativePG distinguishes the PRIMARY HA slot, which retains the WAL that
+a streaming standby requires, from the STANDBY HA slot, which maintains the
+synchronized slot state. The operator synchronizes the standby copies from
+the primary periodically.
+
+The corrected disposition of the observed incident:
+
+| Condition | Verdict |
+| --------- | ------- |
+| The primary cannot start because of low disk space | `CONFIRMED` |
+| Substantial WAL is present on `inst-a-3` | `CONFIRMED` |
+| A large standby local slot distance is present | `CONFIRMED` |
+| The persistence of the local retention pressure | `SUPPORTED` |
+| The staleness of the replica `inst-a-2` | `NOT_ESTABLISHED` |
+| A large retention on the PRIMARY | `UNKNOWN` |
+| The contemporary progress of the S3 archival | `UNKNOWN` |
+| A historical archival failure caused the incident | `NOT_ESTABLISHED` |
+| A safe automatic replica remediation candidate | `NONE` |
+
+An inactive synchronized slot on a standby does NOT establish that the
+replica that the slot names is stale: such a slot may normally have no local
+WAL sender consuming it.
+
+The historical `.done` files and the historical `ContinuousArchiving=True`
+condition do NOT prove successful contemporary offloading by the unavailable
+primary. In PostgreSQL, `archive_mode=on` does not enable the archiver
+during standby recovery; the mode that archives received WAL while in
+recovery is `always`.
+
+The cluster is also deliberately protected against an automatic failover: the
+operator stops a cluster whose storage is exhausted rather than initiating a
+potentially destructive chain of failovers, so that an administrator can
+recover through a volume expansion. The observed incident is therefore not
+necessarily evidence of a malfunctioning operator.
+
+## The capture count discrepancy
+
+The exit report of the reconnaissance enumerates ten captures, and the
+reconciliation document carries five timestamps. The two inventories do not
+agree, and the original capture inventory is no longer available.
+
+The discrepancy is therefore recorded as **UNRESOLVED**. The provenance of
+the fixtures does NOT reconcile it: the fact that a fixture is a
+reconstruction says nothing about how many captures were taken. What the
+provenance establishes is only WHICH of the three fixture categories a
+fixture belongs to.
+
+The three categories are kept SEPARATE:
+
+| Category | Manifest provenance | Permitted contents |
+| -------- | ------------------- | ------------------ |
+| A raw capture | `capture` | the actual exporter response, byte for byte |
+| A faithful reconstruction | `reconstructed` | the OBSERVED values and label sets, with the omissions documented in the manifest |
+| A synthetic scenario | `synthetic` | deliberately constructed measurements that exercise a specified behaviour |
+
+The fixtures under `tests/fixtures/telemetry-cnpg128-*/` follow this
+classification:
+
+| Fixture | Provenance | Basis |
+| ------- | ---------- | ----- |
+| `telemetry-cnpg128-healthy` | `reconstructed` | the observed `NS-EVENTS/events` exposition |
+| `telemetry-cnpg128-standby-slot-retention` | `reconstructed` | the observed `NS-CONFLUENCE/confluence` exposition |
+| `telemetry-cnpg128-primary-unavailable` | `synthetic` | a constructed scenario that exercises an absent primary side |
+
+A reconstruction preserves the OBSERVED measurements. It never invents a
+measurement, and it never substitutes one for another: the WAL segment
+count, the WAL byte count, the slot distance and the archiver counters of
+the reconstruction are the ones that the reconnaissance recorded. Where the
+reconstruction omits a series that the reconnaissance did not record, the
+omission is documented in the manifest.
+
+A synthetic scenario is NOT evidence of an incident. It exists to exercise
+a specified behaviour of the implementation, and it is never cited as an
+observation of a live environment.
+
 
 The archive backend is determined from the OBSERVED CNPG Cluster
 configuration, never from the metrics.

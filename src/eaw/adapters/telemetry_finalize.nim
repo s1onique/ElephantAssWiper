@@ -21,6 +21,7 @@
 
 import ./metrics_collector
 import ./metrics_parser
+import ./metrics_slots
 import ../domain/telemetry
 import ../domain/archive_backend
 import ../domain/observation

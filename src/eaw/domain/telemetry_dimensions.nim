@@ -14,6 +14,7 @@
 import ./observation
 import ./telemetry
 import ./telemetry_vocabulary
+import ./slot_retention
 
 type
   DimensionAssessment* = object
@@ -194,16 +195,42 @@ proc assessInstanceDimensions*(inst: InstanceTelemetry;
       inc result.slotFindings
       if slot.active.state == esObserved and not slot.active.value and
          aboveThreshold:
-        # An inactive slot that retains a significant distance warrants
-        # an investigation. An inactive slot that retains a normal
-        # distance does not (M1-F14).
-        result.findings.add(DiagnosticDetail(
-          finding: dfInactiveSlotRetainingWal,
-          severity: fsInvestigation,
-          instance: inst.instanceName,
-          subject: slot.name,
-          detail: "the slot is inactive and still retains WAL",
-          value: formatBytes(slot.retentionDistance.value)))
+        if slot.relationship == srStandbyHA:
+          # The SYNCHRONIZED STANDBY copy. Such a slot is normally
+          # INACTIVE, because no local WAL sender consumes it, and the
+          # operator maintains it for a potential promotion. An inactive
+          # standby slot is therefore a LOCAL retention condition, and it
+          # is NEVER a proof that the designated consumer is
+          # disconnected (W2).
+          #
+          # The predecessor reported the standby copy exactly like the
+          # primary slot, so the assessment could not tell a potential
+          # consumer problem from a local retention condition.
+          result.findings.add(DiagnosticDetail(
+            finding: dfStandbyLocalSlotRetention,
+            severity: fsInvestigation,
+            instance: inst.instanceName,
+            subject: slot.name,
+            detail: "the synchronized standby slot is inactive and retains " &
+              "WAL locally",
+            value: formatBytes(slot.retentionDistance.value)))
+        else:
+          # An inactive slot that retains a significant distance warrants
+          # an investigation. An inactive slot that retains a normal
+          # distance does not (M1-F14).
+          #
+          # The finding is reported for the slots whose relationship
+          # leaves the consumer DISCONNECTED a possibility: the PRIMARY
+          # high availability slot and the slots whose relationship could
+          # not be established. A standby copy is reported separately
+          # (W2).
+          result.findings.add(DiagnosticDetail(
+            finding: dfInactiveSlotRetainingWal,
+            severity: fsInvestigation,
+            instance: inst.instanceName,
+            subject: slot.name,
+            detail: "the slot is inactive and still retains WAL",
+            value: formatBytes(slot.retentionDistance.value)))
         inc result.slotFindings
     elif slot.retentionDistance.state != esObserved:
       result.replicationComplete = false

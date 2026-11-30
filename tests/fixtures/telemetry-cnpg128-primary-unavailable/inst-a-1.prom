@@ -1,0 +1,9 @@
+# SYNTHETIC SCENARIO. It is NOT a capture and NOT a reconstruction of an
+# observed exposition.
+#
+# The scenario exercises the case in which the designated primary exposes
+# NO slot at all, so that the primary side slot state is UNKNOWN rather
+# than an observed zero. The exporter of the primary published NOTHING:
+# the exposition is EMPTY.
+#
+# An empty exposition is never an observed zero.

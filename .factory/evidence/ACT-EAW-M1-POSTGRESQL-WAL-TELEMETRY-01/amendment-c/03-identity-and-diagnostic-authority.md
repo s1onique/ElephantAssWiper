@@ -31,7 +31,7 @@ that instance against the observed topology.
 | --- | --- | --- |
 | `http://elephant-1:9187/metrics` | inferred from the host | bound by the declaration |
 | `http://127.0.0.1:9187/metrics` | NO match | bound by the declaration |
-| `http://10.42.1.15:9187/metrics` | NO match | bound by the declaration |
+| `http://<pod-address>:9187/metrics` (address REDACTED) | NO match | bound by the declaration |
 | A fully qualified Pod DNS name | NO match | bound by the declaration |
 | A Kubernetes Service endpoint | attributed to one Pod | bound by the declaration |
 

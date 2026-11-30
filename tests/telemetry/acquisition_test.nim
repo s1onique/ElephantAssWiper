@@ -46,47 +46,79 @@ const
     cnpg_pg_replication_slots_active{database="app",slot_name="elephant_2",slot_type="physical"} 0
     """
 
-var serverHandle: SocketHandle
-  ## The raw socket handle of the running test server.
-  ##
-  ## A raw handle carries no GC managed memory, so the thread may use it.
-
 const
   ServerBodyLimit* = 65536
     ## The maximum size of the body that the test server answers with.
 
-var serverBody: array[ServerBodyLimit, char]
-  ## The body that the running test server answers with.
+  ServerSlotCount = 8
+    ## The number of test servers that may run at the same time.
+    ##
+    ## Each server OWNS its own slot. The predecessor kept ONE global
+    ## socket handle and ONE global body buffer, and every detached server
+    ## thread closed the global handle when it exited. A later server
+    ## OVERWROTE the global handle, so the exit of an earlier thread closed
+    ## the LIVE socket of a later server, and the later server then accepted
+    ## on a closed handle. The result was an INTERMITTENT SIGSEGV that no
+    ## amount of repetition could pin down (D-R07).
+
+type
+  ServerSlot = object
+    ## The complete state of ONE test server.
+    ##
+    ## The slot owns its socket handle, its body and its status. Nothing is
+    ## SHARED between two servers, so a thread can never act on the state of
+    ## a different server.
+    handle: SocketHandle
+      ## The raw socket handle of THIS server.
+      ##
+      ## A raw handle carries no GC managed memory, so the thread may use
+      ## it.
+    body: array[ServerBodyLimit, char]
+      ## The body that THIS server answers with.
+      ##
+      ## The body is a fixed size ARRAY and not a string, so that the
+      ## thread may use it without touching GC managed memory.
+    bodyLength: int
+      ## The number of meaningful bytes in the body buffer.
+    status: array[64, char]
+      ## The status that THIS server answers with.
+    inUse: bool
+      ## Whether the slot is occupied by a running server.
+
+var serverSlots: array[ServerSlotCount, ServerSlot]
+  ## The registry of the test servers.
   ##
-  ## The body is a fixed size ARRAY and not a string, so that the thread
-  ## may use it without touching GC managed memory.
+  ## A slot is NEVER reused while its server may still be running, so a
+  ## running server always owns the state it reads.
 
-var serverBodyLength = 0
-  ## The number of meaningful bytes in the body buffer.
-
-var serverStatus: array[64, char]
-  ## The status that the running test server answers with.
-
-var serverThread: Thread[void]
-  ## The handle of the running test server thread.
+var serverThreads: array[ServerSlotCount, Thread[int]]
+  ## The handles of the running test server threads.
   ##
-  ## The handle is created at module scope, because a ``Thread`` is not
-  ## copyable and therefore cannot be assigned from a local variable.
+  ## The handles are created at module scope, because a ``Thread`` is not
+  ## copyable and therefore cannot be assigned from a local variable. The
+  ## thread carries the index of its OWN slot, so it never reads a global
+  ## that a later server overwrites.
 
 proc fixturesRoot(): string =
   ## The root of the test fixtures.
   currentSourcePath().parentDir().parentDir().parentDir() / "tests" / "fixtures"
 
-proc serveOnce() {.thread, nimcall, gcsafe.} =
+proc serveOnce(slotIndex: int) {.thread, nimcall, gcsafe.} =
   ## Answers ONE request with the configured status and body.
   ##
-  ## The parameters are module scoped, so the thread needs no argument and
-  ## the handle needs no copy.
+  ## The server reads and writes ONLY the state of its OWN slot. The
+  ## predecessor read the module scoped globals, so a server that started
+  ## later could replace the handle that this server was using, and the exit
+  ## of this server could close the handle of that later server (D-R07).
+  ##
+  ## The slot index is the argument of the thread, so the slot is resolved
+  ## ONCE and never re-resolved from shared state.
   ##
   ## The response is sent in parts, so that the thread stack stays small:
   ## a large body must not exhaust the stack of the server thread.
+  var slot = addr serverSlots[slotIndex]
   try:
-    let (clientHandle, clientAddress) = nativesockets.accept(serverHandle)
+    let (clientHandle, clientAddress) = nativesockets.accept(slot[].handle)
     var buffer: array[4096, char]
     discard nativesockets.recv(clientHandle, addr buffer[0], buffer.len, 0)
     var header: array[256, char]
@@ -95,26 +127,29 @@ proc serveOnce() {.thread, nimcall, gcsafe.} =
       header[length] = ch
       inc length
     for index in 0 ..< 32:
-      if serverStatus[index] == '\0':
+      if slot[].status[index] == '\0':
         break
-      emitChar(serverStatus[index])
+      emitChar(slot[].status[index])
     template emit(text: string) =
       for ch in text:
         emitChar(ch)
     emit("\r\nContent-Type: text/plain\r\n")
-    emit("Content-Length: " & $serverBodyLength)
+    emit("Content-Length: " & $slot[].bodyLength)
     emit("\r\nConnection: close\r\n\r\n")
     discard nativesockets.send(clientHandle, addr header[0], length, 0)
     # The body is sent in bounded parts.
     var offset = 0
-    while offset < serverBodyLength:
-      let part = min(8192, serverBodyLength - offset)
-      discard nativesockets.send(clientHandle, addr serverBody[offset], part, 0)
+    while offset < slot[].bodyLength:
+      let part = min(8192, slot[].bodyLength - offset)
+      discard nativesockets.send(clientHandle, addr slot[].body[offset], part, 0)
       offset += part
     nativesockets.close(clientHandle)
   except OSError:
     discard
-  nativesockets.close(serverHandle)
+  # The server closes ONLY its own handle. The predecessor closed the
+  # GLOBAL handle, which belonged to whichever server had been started last
+  # (D-R07).
+  nativesockets.close(slot[].handle)
 
 proc startTestServer(body: string; status: string): (int, bool) =
   ## Starts a deterministic loopback HTTP test server.
@@ -127,8 +162,15 @@ proc startTestServer(body: string; status: string): (int, bool) =
   ## server blocks in ``accept`` until a client connects, so joining it
   ## before the request would deadlock the qualification.
   ##
-  ## The thread handle is stored in a module scope pointer, because a
-  ## ``Thread`` is not copyable and therefore cannot be returned by value.
+  ## The server takes a slot of its OWN, so that two servers never share a
+  ## handle, a body or a status (D-R07).
+  var slotIndex = -1
+  for index in 0 ..< ServerSlotCount:
+    if not serverSlots[index].inUse:
+      slotIndex = index
+      break
+  if slotIndex < 0:
+    return (0, false)
   try:
     let handle = posix.socket(AF_INET.cint, SOCK_STREAM.cint, 0)
     var reuse: cint = 1
@@ -142,15 +184,17 @@ proc startTestServer(body: string; status: string): (int, bool) =
       sizeof(address).SockLen)
     discard nativesockets.listen(handle, 1)
     let port = int(nativesockets.getSockName(handle))
-    serverHandle = handle
-    serverBodyLength = min(body.len, ServerBodyLimit)
-    for index in 0 ..< serverBodyLength:
-      serverBody[index] = body[index]
+    serverSlots[slotIndex].handle = handle
+    serverSlots[slotIndex].bodyLength = min(body.len, ServerBodyLimit)
+    for index in 0 ..< serverSlots[slotIndex].bodyLength:
+      serverSlots[slotIndex].body[index] = body[index]
     for index in 0 ..< min(status.len, 32):
-      serverStatus[index] = status[index]
-    createThread(serverThread, serveOnce)
+      serverSlots[slotIndex].status[index] = status[index]
+    serverSlots[slotIndex].inUse = true
+    createThread(serverThreads[slotIndex], serveOnce, slotIndex)
     (port, true)
   except OSError:
+    serverSlots[slotIndex].inUse = false
     (0, false)
 
 proc runAcquisitionWitnesses*(harness: Harness) =
@@ -205,6 +249,89 @@ proc runAcquisitionWitnesses*(harness: Harness) =
     missingProblems.len > 0, "the missing configuration was accepted")
   harness.check("M131", "a missing endpoint configuration yields no endpoint",
     missingConfig.len == 0, "the missing configuration yielded endpoints")
+
+  # M131 a MALFORMED configuration entry cannot shift the identity of
+  # another endpoint.
+  #
+  # The predecessor parsed the file into a compacted collection of valid
+  # configurations, read the SAME file AGAIN, and associated the entries of
+  # the original array with the compacted collection by NUMERIC INDEX. A
+  # malformed first entry therefore shifted the identity of every following
+  # endpoint (D-R06).
+  harness.setCase("telemetry-acquisition")
+  let shiftedConfig = getTempDir() / ("eaw-shifted-config-" &
+    $getCurrentProcessId() & ".json")
+  writeFile(shiftedConfig, """
+    {"endpoints": [
+      {"url": "http://elephant-1:9187/metrics"},
+      {"url": "http://elephant-2:9187/metrics", "instance": "elephant-2",
+       "podUid": "uid-pod-elephant-2"}]}
+    """)
+  let (shiftedDeclarations, shiftedProblems) =
+    metricsEndpointDeclarations(shiftedConfig)
+  harness.check("M131", "a malformed configuration entry is reported",
+    shiftedProblems.len > 0, "the malformed entry was not reported")
+  harness.check("M131", "a malformed entry does not shift the identity of " &
+    "the following endpoint",
+    shiftedDeclarations.len == 1 and
+      shiftedDeclarations[0].instanceName == "elephant-2",
+    "the declarations held " & $shiftedDeclarations.len & " entries")
+  if shiftedDeclarations.len > 0:
+    harness.check("M131", "the shifted endpoint keeps its own pod identity",
+      shiftedDeclarations[0].podUid == "uid-pod-elephant-2",
+      "got " & shiftedDeclarations[0].podUid)
+  removeFile(shiftedConfig)
+
+  # M144 a PROVISIONAL exporter cannot contaminate the authoritative sender
+  # measurements of a standby.
+  #
+  # The predecessor selected the primary side samples from the exposition
+  # ALONE, so a provisional exporter could contribute the sender dimensions
+  # to an otherwise authoritative standby (D-R03).
+  harness.setCase("telemetry-acquisition")
+  let (provisionalPort, provisionalStarted) = startTestServer(TestBody,
+    "HTTP/1.1 200 OK")
+  harness.check("M144", "the provisional test server starts", provisionalStarted,
+    "the provisional test server did not start")
+  var provisionalBinding: EndpointBinding
+  provisionalBinding.config = HttpConfig(
+    url: "http://127.0.0.1:" & $provisionalPort & "/metrics",
+    connectTimeoutMs: 2000, requestTimeoutMs: 5000,
+    maxBodyBytes: 1024 * 1024, maxDecompressedBytes: 1024 * 1024,
+    verifyTls: true)
+  provisionalBinding.instanceName = "elephant-2"
+  provisionalBinding.podUid = "uid-pod-elephant-2"
+  # The BINDING did not establish the association with the observed
+  # topology, so the declared authority is PROVISIONAL.
+  provisionalBinding.authority = eaProvisional
+  var provisionalConfiguration: ClusterConfiguration
+  provisionalConfiguration.observed = true
+  provisionalConfiguration.archiveBackendName = "NATIVE_BARMAN"
+  provisionalConfiguration.managedSlotPrefix = ManagedSlotPrefix
+  provisionalConfiguration.detail = "the archive backend was observed"
+  let (provisionalCollection, provisionalProblems) = acquireTelemetryOverHttp(
+    @[provisionalBinding], "uid-cluster-elephant", "2026-01-01T00:00:00Z",
+    "c-provisional", provisionalConfiguration,
+    @[("elephant-2", "127.0.0.1")])
+  harness.check("M144", "a provisional exporter is reported",
+    provisionalProblems.len > 0, "the provisional exporter was not reported")
+  harness.check("M144", "a provisional exporter does not establish the peer",
+    provisionalCollection.instances.len > 0 and
+      not establishesAuthoritativeInstance(
+        provisionalCollection.instances[0].endpointAuthority),
+    "the provisional exporter established the peer")
+  # The PROVENANCE of the sender dimensions names the reporter. A
+  # provisional reporter never becomes the authoritative source of the
+  # primary side measurements.
+  var provisionalSenderFound = false
+  for inst in provisionalCollection.instances:
+    for slot in inst.slots:
+      if slot.consumerPodUid.state == esObserved:
+        provisionalSenderFound = true
+  harness.check("M144", "a provisional exporter contributes no authoritative " &
+    "sender measurement",
+    not provisionalSenderFound,
+    "the provisional exporter contributed a sender measurement")
 
   # M139 the fixture and the HTTP path feed identical logic.
   harness.setCase("telemetry-acquisition")
@@ -276,6 +403,10 @@ proc runAcquisitionWitnesses*(harness: Harness) =
       verifyTls: true)
     binding.instanceName = "elephant-2"
     binding.podUid = "uid-pod-elephant-2"
+    # The BINDING authority. The binding established the declared
+    # association with the OBSERVED topology, so the declared authority is
+    # TOPOLOGY VERIFIED, and the HTTP PEER completes it (B-R04, D-R04).
+    binding.authority = eaTopologyVerified
     # The observed cluster configuration. The HTTP path consumes the SAME
     # configuration as the fixture path, so the archive backend and the
     # managed slot prefix are derived from the OBSERVED specification

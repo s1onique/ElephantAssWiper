@@ -1,0 +1,23 @@
+{
+  "description": "FAITHFUL RECONSTRUCTION of the live CNPG 1.28.1 exposition of the healthy reference cluster NS-EVENTS/events. The exposition was captured with kubectl exec through the container-local loopback interface; it is NOT a raw capture of the exporter response. It preserves the OBSERVED metric identities, the OBSERVED label sets and the OBSERVED measurements of the primary inst-b-1 and of the standbys inst-b-2 and inst-b-3. The OMITTED series are the ones that the reconnaissance did not record; no measurement was invented, changed or substituted.",
+  "provenance": "reconstructed",
+  "observedAt": "2026-11-28T10:00:00Z",
+  "archiveBackend": "NATIVE_BARMAN",
+  "instances": [
+    {
+      "instance": "inst-b-1",
+      "file": "inst-b-1.prom",
+      "podUid": "uid-pod-inst-b-1"
+    },
+    {
+      "instance": "inst-b-2",
+      "file": "inst-b-2.prom",
+      "podUid": "uid-pod-inst-b-2"
+    },
+    {
+      "instance": "inst-b-3",
+      "file": "inst-b-3.prom",
+      "podUid": "uid-pod-inst-b-3"
+    }
+  ]
+}

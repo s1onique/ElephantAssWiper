@@ -18,8 +18,10 @@ import ./metrics_parser
 import ./metrics_collector
 import ./metrics_contract
 import ./telemetry_finalize
+import ../domain/observation
 import ../domain/telemetry
 import ../domain/archive_backend
+import ../domain/acquisition_identity
 import ../domain/endpoint_authority
 
 type
@@ -89,7 +91,7 @@ proc loadInstanceFixture*(path: string; instanceName: string;
   inst.endpointAuthority = eaEndpointVerified
   (inst, parsed.samples, "")
 
-proc loadTelemetryFixture*(directory: string; clusterUid: string;
+proc loadTelemetryFixture*(directory: string; cluster: ClusterObservation;
                             observedAt: string; collectionId: string):
                            (bool, TelemetryCollection, string) =
   ## Loads a telemetry fixture directory into a telemetry collection.
@@ -102,10 +104,19 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
   ## The manifest ALSO declares the archive backend of the cluster. That
   ## declaration is the authority on which backend produces which metric,
   ## and it is read from the manifest rather than assumed (M1-F08).
+  ##
+  ## The ACQUISITION IDENTITY is ESTABLISHED EXPLICITLY. The predecessor
+  ## left it at its default value, and the default value happened to be
+  ## ``avEstablished``. The collection therefore carried an ESTABLISHED
+  ## acquisition identity that it never established at all (D-R01).
   var collection: TelemetryCollection
-  collection.clusterUid = clusterUid
+  collection.clusterUid = cluster.identity.clusterUid
   collection.collectionId = collectionId
   collection.observedAt = observedAt
+  # The acquisition is bounded by the topology that the fixture describes.
+  # The fixture is a CONSISTENT snapshot of ONE topology, so the
+  # observation before and the observation after the collection agree.
+  collection.acquisitionIdentity = establishAcquisitionIdentity(cluster, cluster)
   collection.archiveBackend = abUnknown
   collection.archiveBackendDetail =
     "the fixture does not configure an archive backend"
@@ -166,7 +177,7 @@ proc loadTelemetryFixture*(directory: string; clusterUid: string;
       return (false, collection,
         "the telemetry fixture manifest holds an instance without a name or a file")
     let (inst, samples, detail) = loadInstanceFixture(directory / file, name,
-      podUid, clusterUid, observedAt, collectionId, "fixture")
+      podUid, collection.clusterUid, observedAt, collectionId, "fixture")
     collection.instances.add(inst)
     # The sender dimensions of the primary are attributed to their
     # standbys. The exposition of the PRIMARY is the one that carries

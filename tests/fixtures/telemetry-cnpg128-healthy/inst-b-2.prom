@@ -1,0 +1,20 @@
+# FAITHFUL RECONSTRUCTION of the live CNPG 1.28.1 exposition of
+# NS-EVENTS/events, instance inst-b-2 (a healthy STANDBY).
+#
+# The standby publishes the SYNCHRONIZED copy of the high availability
+# slot that the primary holds for it, and the local distance is zero.
+cnpg_collector_up{cluster="cluster-b"} 1
+cnpg_collector_postgres_version{cluster="cluster-b",full="16.4"} 16.4
+cnpg_pg_replication_in_recovery 1
+cnpg_pg_replication_is_wal_receiver_up 1
+cnpg_pg_replication_lag 0
+cnpg_pg_replication_slots_pg_wal_lsn_diff{database="",slot_name="_cnpg_inst_b_3",slot_type="physical"} 0
+cnpg_pg_replication_slots_active{database="",slot_name="_cnpg_inst_b_3",slot_type="physical"} 1
+cnpg_collector_pg_wal{value="count"} 37
+cnpg_collector_pg_wal{value="size"} 6.20756992e+08
+cnpg_collector_pg_wal{value="slots_max"} NaN
+cnpg_collector_pg_wal{value="volume_max"} NaN
+cnpg_collector_pg_wal{value="volume_size"} NaN
+cnpg_collector_pg_wal_archive_status{value="done"} 35
+cnpg_collector_pg_wal_archive_status{value="ready"} 0
+cnpg_pg_settings_setting{name="max_slot_wal_keep_size"} -1

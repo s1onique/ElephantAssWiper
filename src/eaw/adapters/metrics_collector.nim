@@ -16,8 +16,10 @@ import std/[tables, strutils, options]
 
 import ./metrics_parser
 import ./metrics_contract
+import ./metrics_slots
 import ../domain/observation
 import ../domain/telemetry
+import ../domain/slot_retention
 
 proc senderFor*(samples: seq[MetricSample]; metric: string;
                 applicationName: string): Option[MetricSample] =
@@ -82,43 +84,6 @@ proc applySenderDimensions*(samples: seq[MetricSample]; standby: string;
       inst.flushLagBytes = invalidBytes(
         "the flush distance is not a finite number", provenance)
   found
-
-proc managedSlotFlag*(slotName: string; slotPrefix: string;
-                     provenance: TelemetryProvenance): ObservedFlag =
-  ## Whether a slot is a MANAGED slot of the operator.
-  ##
-  ## The operator manages its HA replication slots under a CONFIGURABLE
-  ## prefix, ``_cnpg_`` by default. The prefix is an OBSERVED input: a
-  ## physical slot outside the observed prefix is NOT a managed HA slot,
-  ## it belongs to another mechanism, and EAW must not attribute its
-  ## retention to the operator (M1-F06, B-R14).
-  ##
-  ## The management status is a SEPARATE fact from the slot type. A
-  ## physical slot can be managed, and a logical slot never is.
-  if slotPrefix.len > 0 and slotName.startsWith(slotPrefix):
-    knownFlag(true, provenance)
-  else:
-    knownFlag(false, provenance)
-
-proc slotConsumerName*(slotName: string; slotPrefix: string): string =
-  ## The instance name that the operator convention attributes a managed
-  ## slot to.
-  ##
-  ## The operator names its managed HA slot after the STANDBY that
-  ## consumes it: the slot ``elephant_3`` is the slot that the standby
-  ## ``elephant-3`` consumes, and it lives on the PRIMARY.
-  ##
-  ## The result is EMPTY when the name does not follow the convention. An
-  ## empty result means that the consumer is NOT established, and it never
-  ## means that the consumer is the reporting instance (M1-F06).
-  if slotPrefix.len == 0 or not slotName.startsWith(slotPrefix):
-    return ""
-  let suffix = slotName[slotPrefix.len .. ^1]
-  if suffix.len == 0:
-    return ""
-  # The convention replaces the underscore of the instance name with a
-  # hyphen: the slot ``elephant_3`` belongs to the instance ``elephant-3``.
-  suffix.replace("_", "-")
 
 proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
                       podUid: string; clusterUid: string;
@@ -214,6 +179,27 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     else:
       inst.walReceiverUp = knownFlag(found.value != 0.0, provenance)
 
+  # The LOCAL replication lag of the instance. The upstream ``pg_replication``
+  # query publishes it as ``cnpg_pg_replication_lag``. It is an INDEPENDENT
+  # observation from the per-connection sender dimensions, and the
+  # predecessor had no representation of it at all, so the observed gauge
+  # was silently absent from the assessment (W1).
+  let localLag = sampleValue(samples, MetricLocalReplicationLag, @[])
+  if localLag.isNone:
+    inst.localReplicationLag = missingSeconds(
+      "the exporter did not report the local replication lag", provenance)
+  else:
+    let (ok, value) = finiteValue(localLag)
+    if ok and value >= 0:
+      inst.localReplicationLag = knownSeconds(value, provenance)
+    elif ok:
+      inst.localReplicationLag = ObservedSeconds(state: esInvalid,
+        detail: "the local replication lag is negative", provenance: provenance)
+    else:
+      inst.localReplicationLag = ObservedSeconds(state: esInvalid,
+        detail: "the local replication lag is not a finite number",
+        provenance: provenance)
+
   # The replication dimensions of the instance itself.
   inst.replayLag = ObservedSeconds(state: esMissing,
     detail: "the exporter did not report a replay lag")
@@ -263,8 +249,8 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
       detail: "two series disagree about the WAL volume capacity",
       provenance: provenance)
   else:
-    inst.walStorage.volumeCapacityBytes = bytesFrom(walVolumeBytes, provenance,
-      "the exporter did not report the WAL volume capacity")
+    inst.walStorage.volumeCapacityBytes = capacityBytes(walVolumeBytes,
+      provenance, "the exporter did not report the WAL volume capacity")
   let walVolumeSegments = sampleValueByLabel(samples, MetricWal, "value",
     "volume_max")
   if conflictingLabelValue(samples, MetricWal, "value", "volume_max"):
@@ -415,8 +401,19 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     var slot: SlotTelemetry
     slot.name = slotName
     let distance = sampleForSlot(samples, MetricSlotDistance, slotName)
-    slot.retentionDistance = bytesFrom(distance, provenance,
-      "the slot retention distance was not reported")
+    # The SIGNED distance. The exporter publishes the result of
+    # ``pg_wal_lsn_diff``, and it is SIGNED: a negative distance is a valid
+    # observation that means the slot is ahead of the reported LSN. The
+    # predecessor sent it through the GENERIC UNSIGNED BYTE PARSER, so the
+    # original measurement was lost (W1).
+    if distance.isNone:
+      slot.retentionSigned = missingSignedBytes(
+        "the slot retention distance was not reported")
+    else:
+      slot.retentionSigned = signedDistance(distance)
+    # The nonnegative retention ESTIMATE is derived SEPARATELY from the
+    # signed measurement (W1).
+    slot.retentionDistance = retentionEstimate(slot.retentionSigned, provenance)
     if distance.isSome:
       let found = distance.get()
       slot.slotType = if "slot_type" in found.labels:
@@ -441,6 +438,22 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     # management status is therefore a separate fact from the slot type
     # (M1-F06, B-R14).
     slot.managed = managedSlotFlag(slotName, slotPrefix, provenance)
+    # The RELATIONSHIP of the slot with the instance that exposes it. The
+    # role of the exposing instance is taken from the OBSERVED recovery
+    # state: an instance that reports ``in_recovery=0`` is the primary,
+    # and an instance whose recovery state was not established leaves the
+    # relationship UNKNOWN (W2).
+    #
+    # The relationship is what makes the PRIMARY slot and the SYNCHRONIZED
+    # STANDBY slot distinguishable. The predecessor reported both as an
+    # inactive slot, and the assessment therefore could not tell a
+    # potential consumer problem from a local retention condition.
+    if inst.inRecovery.state != esObserved:
+      slot.relationship = srUnknown
+    else:
+      slot.relationship = slotRelationship(slot.slotType,
+        slot.managed.state == esObserved and slot.managed.value,
+        not inst.inRecovery.value)
     # The CONSUMER of the slot. The consumer is NOT the instance that
     # exposes the slot: a slot that lives on a standby is not thereby
     # consumed by it. The consumer is established by the operator
@@ -449,5 +462,11 @@ proc collectInstance*(samples: seq[MetricSample]; instanceName: string;
     slot.consumerPodUid = ObservedIdentity(state: esUnknown,
       detail: "the consumer of the slot was not established")
     inst.slots.add(slot)
+
+  # The CONFIGURED retention limit and the EXPORTER DERIVED bound of the
+  # slots. Both are collected by the shared slot module, so that the
+  # offline fixture path and the operational HTTP path agree (W1).
+  inst.slotRetentionLimit = retentionLimit(samples)
+  inst.slotCapacityBytes = slotCapacity(samples, provenance)
 
   inst

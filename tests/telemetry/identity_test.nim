@@ -152,6 +152,50 @@ proc runIdentityWitnesses*(harness: Harness) =
     "got " & otherAssessment.replicationStatus.healthName)
 
 
+  # M133 a DEFAULT CONSTRUCTED acquisition identity cannot establish the
+  # authority of a round.
+  #
+  # The predecessor declared the validity enum with ``avEstablished`` as its
+  # FIRST member, and an ordinary Nim enum defaults to its first value. A
+  # default constructed identity was therefore an ESTABLISHED acquisition,
+  # and the default was indistinguishable from positive evidence (D-R01).
+  harness.setCase("telemetry-identity")
+  var defaultIdentity: AcquisitionIdentity
+  harness.check("M133", "a default acquisition identity is not established",
+    defaultIdentity.validity != avEstablished,
+    "got " & $defaultIdentity.validity)
+  harness.check("M133", "a default acquisition identity does not establish",
+    not establishesAcquisition(defaultIdentity),
+    "the default identity established the acquisition")
+  harness.check("M133", "a default acquisition identity is unobserved",
+    defaultIdentity.validity == avUnobserved,
+    "got " & $defaultIdentity.validity)
+
+  # A MISSING post-acquisition Cluster cannot establish the authority.
+  #
+  # The comparison of two absent identities accepted them as an ESTABLISHED
+  # acquisition, so a round that was never identified established itself
+  # (D-R01).
+  var missingAfter = identityCluster()
+  missingAfter.identity.clusterUid = ""
+  missingAfter.currentPrimary = Observed(state: esMissing, value: "")
+  let missingIdentity = establishAcquisitionIdentity(identityCluster(), missingAfter)
+  harness.check("M133", "a missing cluster identity does not establish",
+    not establishesAcquisition(missingIdentity),
+    "the missing cluster established the acquisition")
+  harness.check("M133", "a missing cluster identity is unavailable",
+    missingIdentity.validity == avUnavailable,
+    "got " & $missingIdentity.validity)
+
+  # A MISSING Pod identity cannot establish the authority either.
+  var missingPod = identityCluster()
+  missingPod.instances[1].identity.podRef.uid = ""
+  let missingPodIdentity = establishAcquisitionIdentity(identityCluster(),
+    missingPod)
+  harness.check("M133", "a missing pod identity does not establish",
+    not establishesAcquisition(missingPodIdentity),
+    "the missing pod established the acquisition")
+
   # M135 native backup metrics are not plugin authority.
   #
   # The archive backend is determined by the OBSERVED configuration, never

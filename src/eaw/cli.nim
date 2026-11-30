@@ -174,6 +174,16 @@ proc observedPodAddresses(cluster: ClusterObservation): seq[(string, string)] =
       continue
     result.add((observed.identity.instanceName, observed.identity.podAddress))
 
+proc observedCurrentPrimary(cluster: ClusterObservation): string =
+  ## The CURRENT PRIMARY of the observed topology.
+  ##
+  ## The name is returned only when the topology actually established it.
+  ## A primary that was not observed is an EMPTY name, and it is never
+  ## replaced with a default (D-R03).
+  if cluster.currentPrimary.isKnown and cluster.currentPrimary.value.len > 0:
+    return cluster.currentPrimary.value
+  ""
+
 proc runList*(parsed: ParsedArgs): int =
   ## Implements ``eaw list``.
   var request: InspectRequest
@@ -255,7 +265,7 @@ proc runInspect*(parsed: ParsedArgs): int =
          cluster.identity.name != parsed.clusterName:
         continue
       let (ok, telemetry, err) = loadTelemetryFixture(parsed.telemetryPath,
-        cluster.identity.clusterUid, collection.observedAt,
+        cluster, collection.observedAt,
         "collection-" & cluster.identity.clusterUid)
       if not ok:
         stderr.writeLine("eaw: " & err)
@@ -299,7 +309,8 @@ proc runInspect*(parsed: ParsedArgs): int =
         cluster.identity.clusterUid, collection.observedAt,
         "collection-" & cluster.identity.clusterUid,
         observedClusterConfiguration(cluster),
-        observedPodAddresses(cluster))
+        observedPodAddresses(cluster),
+        observedCurrentPrimary(cluster))
       for problem in problems:
         stderr.writeLine("eaw: " & problem)
         telemetryProblems.add problem
@@ -347,10 +358,15 @@ proc runInspect*(parsed: ParsedArgs): int =
             afterFound = true
             telemetry.acquisitionIdentity = establishAcquisitionIdentity(
               cluster, observed)
-      if not afterFound and
-         telemetry.acquisitionIdentity.validity == avUnobserved:
+      if not afterFound:
         # The cluster DISAPPEARED between the two observations. The
         # acquisition is UNAVAILABLE, never established (B-R05).
+        #
+        # The test is POSITIVE: the absence of the cluster is established
+        # by the fact that it was not found. The predecessor compared the
+        # validity against ``avUnobserved``, and a default constructed
+        # identity was therefore mistaken for an established one, so the
+        # condition was never true (D-R01).
         telemetry.acquisitionIdentity = unavailableAcquisitionIdentity(cluster)
       diagnostics.add(assessTelemetry(cluster, telemetry))
 
