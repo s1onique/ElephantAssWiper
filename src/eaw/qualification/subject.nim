@@ -340,7 +340,7 @@ proc untrackedSubjectInputs*(root: string): seq[string] =
     # could not be acquired, and the caller must not treat the failure as
     # a clean tree.
     return @["the untracked files of the working tree could not be acquired"]
-  var result: seq[string] = @[]
+  var untracked: seq[string] = @[]
   for record in records:
     let relative = record.replace("\\", "/")
     if relative.len == 0:
@@ -356,8 +356,8 @@ proc untrackedSubjectInputs*(root: string): seq[string] =
         eligible = true
         break
     if eligible:
-      result.add relative
-  result
+      untracked.add relative
+  untracked
 
 proc `$`*(authority: SubjectAuthority): string =
   case authority
