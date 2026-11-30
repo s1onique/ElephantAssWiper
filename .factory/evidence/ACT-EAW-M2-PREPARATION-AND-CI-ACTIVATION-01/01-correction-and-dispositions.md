@@ -240,11 +240,11 @@ carried. They are synthetic and they were never observed.
 
 ```
 ENTRY_HEAD: 72bc2216109b6e7f6817be878df14948abc27ecc
-TESTED_HEAD: 208522cfd984ee3425f260c25f35b659142876a6
-FINAL_HEAD: 208522cfd984ee3425f260c25f35b659142876a6
+TESTED_HEAD: e48ce5f04f46bf624f78073d62f949d15763a687
+FINAL_HEAD: e48ce5f04f46bf624f78073d62f949d15763a687
 
 WORKTREE_STATUS: CLEAN
-SUBJECT_SHA256: 9575ad26d7bad46fc0b01b6cbdb511a35cfa5d04436e8b066257e918ba6382be
+SUBJECT_SHA256: 8a96438b53cfde1a033cce39c5a2661684bb2b47ea60500db60f0b5515f93a29
 SUBJECT_INPUTS: 250
 UNCOVERED_INPUTS: 0
 REGISTRY_SHA256: 239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680
@@ -257,7 +257,7 @@ SENDER_AUTHORITY: AUTHORITATIVE_REPORTER_AGREES_WITH_ESTABLISHED_PRIMARY
 TEST_SERVER_OWNERSHIP: PER_SERVER_SLOT, LOCKED_COUNTERS, BOUNDED_SHUTDOWN
 
 MANDATORY_OBLIGATIONS: 156
-ASSERTION_RECORDS: 859
+ASSERTION_RECORDS: 862
 RECEIPT_CONTROLS_PASSED: 15
 RECEIPT_CONTROLS_UNAVAILABLE: 2
 
@@ -302,7 +302,7 @@ The subject was qualified twice, and the two runs agree:
 | Run | Location | Subject | Assertions | Mandatory |
 | --- | -------- | ------- | ---------- | --------- |
 | The working tree | the checkout | `9575ad26...` | 859 | 156/156 |
-| A fresh clone | `/tmp/eaw-final` | `9575ad26...` | 859 | 156/156 |
+| A fresh clone | `/tmp/eaw-v` | `9575ad26...` | 859 | 156/156 |
 
 The IDENTICAL subject in two different checkout locations is the evidence
 that the identity depends on the CONTENT of the tracked inputs and on
