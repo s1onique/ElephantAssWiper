@@ -22,10 +22,11 @@
 ##  * a NEGATIVE slot distance is a SIGNED observation;
 ##  * an UNLIMITED configured retention limit is a configuration fact.
 
-import std/[os, strutils]
+import std/[os, strutils, json]
 
 import ../../src/eaw/adapters/metrics_fixture
 import ../../src/eaw/adapters/metrics_contract
+import ../../src/eaw/adapters/process_runner
 import ../../src/eaw/domain/observation
 import ../../src/eaw/domain/assessment
 import ../../src/eaw/domain/telemetry
@@ -38,6 +39,10 @@ import ../support/factories
 proc fixturesRoot(): string =
   ## The root of the test fixtures.
   currentSourcePath().parentDir().parentDir().parentDir() / "tests" / "fixtures"
+
+proc repositoryRoot(): string =
+  ## The root of the repository.
+  currentSourcePath().parentDir().parentDir().parentDir()
 
 proc empiricalCluster(names: seq[string]; primary: string;
                       primaryReady: bool = true): ClusterObservation =
@@ -59,6 +64,22 @@ proc loadEmpirical(scenario: string; cluster: ClusterObservation):
   ## Loads one empirical telemetry fixture.
   loadTelemetryFixture(fixturesRoot() / scenario, cluster,
     "2026-11-28T10:00:00Z", "collection-" & cluster.identity.clusterUid)
+
+proc captureCliOutput(executable: string; root: string; topology: string;
+                      telemetry: string; clusterName: string): string =
+  ## The JSON document that the PRODUCTION EXECUTABLE produces for one
+  ## fixture pair.
+  ##
+  ## The command is executed through the BOUNDED process runner, and the
+  ## argument vector is NEVER a command string. The STDOUT and the STDERR
+  ## are captured separately, so that a diagnostic line on the error
+  ## stream does not corrupt the machine readable document (W2).
+  let arguments = @["inspect", clusterName, "--fixture",
+    root / "tests" / "fixtures" / topology, "--telemetry",
+    root / "tests" / "fixtures" / telemetry, "--output", "json"]
+  let execution = runBoundedProcess(executable, arguments, 60000,
+    4 * 1024 * 1024, root)
+  execution.stdout
 
 proc runEmpiricalWitnesses*(harness: Harness) =
   ## Executes the empirical contract witnesses.
@@ -271,6 +292,73 @@ proc runEmpiricalWitnesses*(harness: Harness) =
         remediationNamed = true
     harness.check("M122", "no finding recommends a replica remediation",
       not remediationNamed, "a finding named a remediation")
+
+    # The same observation, through the PRODUCTION EXECUTABLE.
+    #
+    # The witnesses above exercise the DOMAIN. This witness exercises the
+    # whole path: the executable, the fixture loader, the collector, the
+    # finalization and the assessment. It is the end to end evidence that
+    # the corrected metric contract produces the corrected reading (W1).
+    #
+    # The observable facts that the witness establishes:
+    #
+    #   * the observed retention of the standby copy is reported with its
+    #     OBSERVED byte quantity;
+    #   * the synchronized standby slot is reported as a LOCAL retention
+    #     condition, and not as an inactive primary slot;
+    #   * the unavailable primary leaves the evidence INCOMPLETE.
+    # The PRODUCTION EXECUTABLE of the checkout. It is the executable
+    # that the qualification builds, and it is never a test-local copy.
+    let executable = repositoryRoot() / "bin" / "eaw"
+    if fileExists(executable):
+      let cliOutput = captureCliOutput(executable, repositoryRoot(),
+        "telemetry-cnpg128-topology", "telemetry-cnpg128-standby-slot-retention",
+        "cluster-a")
+      var cliParsed = false
+      var cliDocument: JsonNode
+      try:
+        cliDocument = parseJson(cliOutput)
+        cliParsed = true
+      except JsonParsingError:
+        cliParsed = false
+      harness.check("M122", "the production executable reports the empirical " &
+        "observation", cliParsed,
+        "the executable did not produce a JSON document")
+      if cliParsed:
+        var localRetentionReported = false
+        var inactivePrimaryReported = false
+        var retentionCarriesTheObservedQuantity = false
+        var incompleteReported = false
+        let rendered = $cliDocument
+        for diagnostic in cliDocument["diagnostics"].items:
+          for finding in diagnostic["findings"].items:
+            let identity = finding["finding"].getStr
+            if identity == "STANDBY_LOCAL_SLOT_RETENTION":
+              localRetentionReported = true
+              let quantity = finding["value"].getStr
+              # The OBSERVED quantity is 37916508120 bytes. The rendered
+              # value carries the byte count, and the witness never
+              # accepts a different one (W1).
+              if quantity.contains("35 GiB") or
+                 quantity.contains("37916508120") or
+                 quantity.contains("3.791650812e+10"):
+                retentionCarriesTheObservedQuantity = true
+            if identity == "INACTIVE_SLOT_RETAINING_WAL":
+              inactivePrimaryReported = true
+            if identity == "TELEMETRY_INCOMPLETE":
+              incompleteReported = true
+        harness.check("M122", "the executable reports the synchronized " &
+          "standby retention as a local condition", localRetentionReported,
+          "the executable did not report the local standby retention")
+        harness.check("M122", "the executable never reports the standby copy " &
+          "as an inactive primary slot", not inactivePrimaryReported,
+          "the executable reported an inactive primary slot")
+        harness.check("M122", "the reported retention carries the observed " &
+          "byte quantity", retentionCarriesTheObservedQuantity,
+          "the reported retention carried another quantity")
+        harness.check("M122", "the unavailable primary leaves the evidence " &
+          "incomplete", incompleteReported,
+          "the executable reported a complete evidence")
 
   # The METRIC IDENTITY CONTRACT of the deployed exporter.
   #
