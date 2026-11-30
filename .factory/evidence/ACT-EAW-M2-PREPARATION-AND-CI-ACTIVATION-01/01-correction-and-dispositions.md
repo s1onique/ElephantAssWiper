@@ -240,14 +240,14 @@ carried. They are synthetic and they were never observed.
 
 ```
 ENTRY_HEAD: 72bc2216109b6e7f6817be878df14948abc27ecc
-TESTED_HEAD: <the commit that carries this change>
-FINAL_HEAD: <the commit that carries this change>
+TESTED_HEAD: 208522cfd984ee3425f260c25f35b659142876a6
+FINAL_HEAD: 208522cfd984ee3425f260c25f35b659142876a6
 
 WORKTREE_STATUS: CLEAN
-SUBJECT_SHA256: <the digest of the committed subject>
-SUBJECT_INPUTS: <the recomputed count>
+SUBJECT_SHA256: 9575ad26d7bad46fc0b01b6cbdb511a35cfa5d04436e8b066257e918ba6382be
+SUBJECT_INPUTS: 250
 UNCOVERED_INPUTS: 0
-REGISTRY_SHA256: <the digest of the unchanged registry>
+REGISTRY_SHA256: 239512d7aa4702da8ecdb666d75a696edeaae3c540cf3d6c2273deff83655680
 
 EMPIRICAL_CONTRACT: PUBLISHED_IDENTITIES, SIGNED_DISTANCE,
                     UNAVAILABLE_CAPACITY, UNLIMITED_LIMIT, EMPTY_DATABASE_LABEL
@@ -257,9 +257,9 @@ SENDER_AUTHORITY: AUTHORITATIVE_REPORTER_AGREES_WITH_ESTABLISHED_PRIMARY
 TEST_SERVER_OWNERSHIP: PER_SERVER_SLOT, LOCKED_COUNTERS, BOUNDED_SHUTDOWN
 
 MANDATORY_OBLIGATIONS: 156
-ASSERTION_RECORDS: <the count of the receipt>
-RECEIPT_CONTROLS_PASSED: <the count>
-RECEIPT_CONTROLS_UNAVAILABLE: <the count>
+ASSERTION_RECORDS: 859
+RECEIPT_CONTROLS_PASSED: 15
+RECEIPT_CONTROLS_UNAVAILABLE: 2
 
 CI_RUN_ID: NOT_ESTABLISHED
 LINUX_AMD64: NOT_ESTABLISHED
@@ -275,6 +275,78 @@ LIVE_VERDICT: NOT_ESTABLISHED
 M2_VERDICT: CONDITIONAL_GO
 BLOCKERS: the remote qualification and the live operational qualification
 ```
+
+### The subject reconciliation, as published
+
+The receipt publishes the reconciliation, so that the conservation
+invariant is verifiable from the receipt alone:
+
+```
+subject_tracked_inputs   : 250
+subject_hashed_inputs    : 250
+subject_published_inputs : 250
+subject_untracked_inputs : 0
+subject_uncovered_inputs : 0
+subject_authority        : git
+```
+
+The counts are ACQUIRED from the Git index. They are never hardcoded. The
+review estimated 243 inputs; the recomputed count is 250, because the
+correction added the transport server module and the topology fixture of
+the empirical scenario.
+
+### The two qualifications of the committed subject
+
+The subject was qualified twice, and the two runs agree:
+
+| Run | Location | Subject | Assertions | Mandatory |
+| --- | -------- | ------- | ---------- | --------- |
+| The working tree | the checkout | `9575ad26...` | 859 | 156/156 |
+| A fresh clone | `/tmp/eaw-final` | `9575ad26...` | 859 | 156/156 |
+
+The IDENTICAL subject in two different checkout locations is the evidence
+that the identity depends on the CONTENT of the tracked inputs and on
+nothing else.
+
+### The receipt controls, as executed
+
+```
+CONTROLS_REQUIRED:   17
+CONTROLS_EXECUTED:  15
+CONTROLS_PASSED:    15
+CONTROLS_FAILED:     0
+CONTROLS_UNAVAILABLE: 2  (RC14 and RC16: no remote producer receipt)
+```
+
+RC14 and RC16 are UNAVAILABLE locally, because the receipt of a REAL
+remote producer exists only after the aggregate job of the continuous
+integration has reconciled the two mandatory platforms. They are not
+passing controls, and they are not counted as such.
+
+The wiring was verified against a simulated remote producer receipt, and
+both controls then EXECUTED and PASSED:
+
+```
+PASS RC14: a genuine remote producer receipt is accepted
+PASS RC16: the missing mandatory platform artifact is rejected
+```
+
+### The end to end evidence of the corrected contract
+
+The production executable, run against the topology and the telemetry of
+the observed incident, reports:
+
+```
+TELEMETRY_INCOMPLETE        | inst-a-1 | the metrics exporter could not be reached
+REPLICATION_DISCONNECTED    | inst-a-3 | the WAL receiver is not running
+SLOT_RETENTION_OBSERVED     | inst-a-3 | _cnpg_inst_a_2 | 35 GiB consumed by inst-a-2
+STANDBY_LOCAL_SLOT_RETENTION| inst-a-3 | _cnpg_inst_a_2 | 35 GiB
+TELEMETRY_INCOMPLETE        | inst-a-3 | the WAL share of the volume could not be established
+```
+
+The synchronized standby copy is reported as a LOCAL retention condition
+and never as an inactive primary slot, and the reported quantity is the
+OBSERVED byte quantity of the reconnaissance.
 
 The independent dispositions are established ONLY as follows:
 
