@@ -259,6 +259,18 @@ proc runCiGateWitnesses*(harness: Harness) =
   harness.check("CI03", "an acceptance is never a rejection",
     not isRejection(acceptedRun))
 
+  # The DEFAULT of the enumeration. Nim zero-initialises an enum field, so
+  # the FIRST member is the value of an outcome that was never assigned.
+  # The default must be UNAVAILABLE, because an unconstructed outcome must
+  # never satisfy a positive control (W3).
+  var unassigned: ValidatorOutcome
+  harness.check("CI03", "an unassigned validator outcome is unavailable",
+    unassigned == voUnavailable, "got " & $unassigned)
+  harness.check("CI03", "an unassigned validator outcome is never an acceptance",
+    not isAcceptance(unassigned), "the unassigned outcome was accepted")
+  harness.check("CI03", "an unassigned validator outcome is never a rejection",
+    not isRejection(unassigned), "the unassigned outcome was a rejection")
+
   # The PRODUCTION registry is itself well formed. A duplicated mandatory
   # identity would be an invalid registry (F17, W0C).
   let registryCheck = evaluateRegistry()
