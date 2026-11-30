@@ -266,6 +266,16 @@ proc main(): int =
     problems.add "the qualification input '" & path &
       "' is not tracked by Git and does not participate in the " &
       "qualification subject"
+  # The RECONCILIATION COUNTS of the subject. They are acquired, never
+  # hardcoded, so that the conservation invariant is VERIFIABLE from the
+  # published receipt alone (W0).
+  let trackedInputCount = trackedSubjectInputCount(root)
+  let untrackedInputCount = untracked.len
+  let uncoveredInputCount = uncovered.len
+  if trackedInputCount != manifest.entries.len:
+    problems.add "the qualification subject hashed " & $manifest.entries.len &
+      " inputs, but the Git index tracks " & $trackedInputCount &
+      " eligible inputs"
   if expectedSubject.len > 0 and expectedSubject != subject:
     echo "QUALIFICATION: FAIL"
     echo "  the supplied subject identity does not match the computed one"
@@ -381,6 +391,24 @@ proc main(): int =
   doc["subject_files"] = %manifest.entries.len
   doc["subject_exclusions"] = %manifest.excluded
   doc["subject_authority"] = %($manifest.authority)
+  # The SUBJECT RECONCILIATION is published, so that the conservation
+  # invariant of the subject is VERIFIABLE from the receipt alone and not
+  # merely asserted by the generator (W0).
+  #
+  # The three counts are equal for an EXACT subject:
+  #
+  #   subject_tracked_inputs   the eligible inputs of the Git index
+  #   subject_hashed_inputs    the inputs that the subject actually hashed
+  #   subject_published_inputs the inputs of the published manifest
+  #
+  # and the untracked count is ZERO. An untracked input that the
+  # compilation or the qualification consumed does not participate in the
+  # subject, and the qualification FAILS when it exists.
+  doc["subject_tracked_inputs"] = %trackedInputCount
+  doc["subject_hashed_inputs"] = %manifest.entries.len
+  doc["subject_published_inputs"] = %manifest.entries.len
+  doc["subject_untracked_inputs"] = %untrackedInputCount
+  doc["subject_uncovered_inputs"] = %uncoveredInputCount
   # The subject manifest is published in full, so that the coverage of the
   # subject is verifiable and not merely a cardinality (F16, W0B).
   var manifestArray = newJArray()

@@ -359,6 +359,35 @@ proc untrackedSubjectInputs*(root: string): seq[string] =
       untracked.add relative
   untracked
 
+proc trackedSubjectInputCount*(root: string): int =
+  ## The number of ELIGIBLE inputs that the Git index tracks.
+  ##
+  ## The count is the EXPECTED size of the subject. It is acquired from
+  ## the Git index itself, and it is never hardcoded, so that the
+  ## conservation invariant of the subject is VERIFIABLE (W0).
+  ##
+  ## The result is the count of the tracked paths that are not excluded by
+  ## the documented exclusion rules. A tree without a Git repository has no
+  ## tracked input, because the non-Git mode is a separate, explicit mode
+  ## (B04).
+  if not isGitRepository(root):
+    return 0
+  let (records, ok) = gitRecords(root, @["ls-files", "--stage", "-z"])
+  if not ok:
+    return 0
+  var count = 0
+  for record in records:
+    let tab = record.find('\t')
+    if tab < 0:
+      continue
+    let relative = record[tab + 1 .. ^1].replace("\\", "/")
+    if relative.len == 0:
+      continue
+    if isExcluded(relative):
+      continue
+    inc count
+  count
+
 proc `$`*(authority: SubjectAuthority): string =
   case authority
   of saGit: "git"
